@@ -42,7 +42,7 @@
     {% endif %}
   </nav>
 </header>
-<main class="{{ 'login' if page == 'login' else '' }}">
+<main class="{{ 'login' if page in ['login', 'register'] else '' }}">
   {% if page in ['edit', 'results', 'take', 'result', 'groups'] %}
     <a class="back" href="{{ url_for('index') }}">← К списку тестов</a>
   {% endif %}
@@ -66,6 +66,21 @@
       <label>Пароль <input name="password" type="password" autocomplete="current-password" required></label>
       <button>Войти</button>
     </form>
+    <p class="auth-switch">Впервые здесь? <a href="{{ url_for('register') }}">Зарегистрироваться</a></p>
+  {% elif page == 'register' %}
+    <form class="card fields" method="post">
+      {{ csrf() }}
+      <label>Логин <input name="username" value="{{ username }}" maxlength="80" autocomplete="username" required autofocus></label>
+      <label>Пароль
+        <input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="password-hint" required>
+        <small id="password-hint">От 8 до 128 символов</small>
+      </label>
+      <label>Повторите пароль
+        <input name="confirm_password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+      </label>
+      <button>Создать аккаунт</button>
+    </form>
+    <p class="auth-switch">Уже есть аккаунт? <a href="{{ url_for('login') }}">Войти</a></p>
   {% elif page == 'account' %}
     <section class="metrics" aria-label="Личная статистика">
       {% for label, value in summary.items() %}

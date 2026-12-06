@@ -14,6 +14,8 @@ nav { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 1
 .brand { font-size: 1.15rem; font-weight: 750; margin-right: auto; text-decoration: none; }
 main { padding: 32px 0 64px; }
 main.login { max-width: 430px; }
+.auth-switch, #password-hint { color: #4d5772; }
+.auth-switch a { font-weight: 650; }
 h1 { margin: 0 0 24px; font-size: clamp(1.7rem, 5vw, 2.5rem); overflow-wrap: anywhere; }
 h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
 p { margin: 8px 0; }

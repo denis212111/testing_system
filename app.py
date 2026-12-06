@@ -82,17 +82,22 @@ def init_db(demo):
 @click.argument("role", type=click.Choice(["teacher", "student"]))
 @click.password_option()
 def add_user(username, role, password):
-    if not 1 <= len(username.strip()) <= 80 or len(password) < 8:
+    username = username.strip()
+    if not 1 <= len(username) <= 80 or len(password) < 8:
         raise click.ClickException("Укажите логин до 80 символов и пароль от 8 символов.")
-    with connect() as db:
-        user = db.execute(
-            "INSERT INTO users (username, password_hash, role) VALUES (%s, %s, %s) "
-            "ON CONFLICT (username) DO NOTHING RETURNING id",
-            (username.strip(), generate_password_hash(password), role),
-        ).fetchone()
-        if not user:
-            raise click.ClickException("Этот логин уже занят.")
+    if not create_user(username, password, role):
+        raise click.ClickException("Этот логин уже занят.")
     click.echo("Пользователь добавлен.")
+
+
+def create_user(username, password, role):
+    password_hash = generate_password_hash(password)
+    with connect() as db:
+        return db.execute(
+            "INSERT INTO users (username, password_hash, role) VALUES (%s, %s, %s) "
+            "ON CONFLICT (username) DO NOTHING RETURNING id, username, role",
+            (username, password_hash, role),
+        ).fetchone()
 
 
 def add_question(db, test_id, prompt, options, correct):
@@ -149,6 +154,12 @@ def index():
     return redirect(url_for({"teacher": "teacher", "student": "student"}.get(session.get("role"), "login")))
 
 
+def sign_in(user):
+    session.clear()
+    session.update(user_id=user["id"], role=user["role"], username=user["username"])
+    return redirect(url_for("index"))
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
@@ -158,11 +169,35 @@ def login():
                 (request.form.get("username", "").strip(),),
             ).fetchone()
         if user and check_password_hash(user["password_hash"], request.form.get("password", "")):
-            session.clear()
-            session.update(user_id=user["id"], role=user["role"], username=user["username"])
-            return redirect(url_for("index"))
+            return sign_in(user)
         flash("Неверный логин или пароль.")
     return render_template("page.html", page="login", title="Вход")
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if "user_id" in session:
+        return redirect(url_for("index"))
+
+    username = ""
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        confirmation = request.form.get("confirm_password", "")
+
+        if not 1 <= len(username) <= 80 or not username.isprintable():
+            flash("Введите логин от 1 до 80 символов без переносов строк и знаков табуляции.")
+        elif not 8 <= len(password) <= 128:
+            flash("Пароль должен содержать от 8 до 128 символов.")
+        elif password != confirmation:
+            flash("Пароли не совпадают.")
+        else:
+            user = create_user(username, password, "student")
+            if user:
+                return sign_in(user)
+            flash("Этот логин уже занят. Выберите другой или войдите в свой аккаунт.")
+
+    return render_template("page.html", page="register", title="Регистрация студента", username=username[:80])
 
 
 @app.post("/logout")
