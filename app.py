@@ -16,6 +16,7 @@ from flask import (
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from werkzeug.security import check_password_hash, generate_password_hash
+from demo_data import DEMO_TESTS
 from spreadsheet import results_workbook
 
 ROOT = Path(__file__).resolve().parent
@@ -44,7 +45,7 @@ def connect():
 
 
 @app.cli.command("init-db")
-@click.option("--demo", is_flag=True, help="Добавить демонстрационные аккаунты и тест.")
+@click.option("--demo", is_flag=True, help="Добавить демонстрационные аккаунты и шесть тестов.")
 def init_db(demo):
     with connect() as db:
         db.execute((ROOT / "schema.sql").read_text(encoding="utf-8"))
@@ -63,24 +64,18 @@ def init_db(demo):
             ).fetchone()
             if teacher["role"] != "teacher":
                 raise click.ClickException("Логин teacher уже используется другим пользователем.")
-            title = "Основы баз данных"
-            exists = db.execute(
-                "SELECT id FROM tests WHERE teacher_id = %s AND title = %s",
-                (teacher["id"], title),
-            ).fetchone()
-            if not exists:
+            for title, questions in DEMO_TESTS.items():
+                exists = db.execute(
+                    "SELECT id FROM tests WHERE teacher_id = %s AND title = %s",
+                    (teacher["id"], title),
+                ).fetchone()
+                if exists:
+                    continue
                 test = db.execute(
                     "INSERT INTO tests (teacher_id, title, published) VALUES (%s, %s, TRUE) RETURNING id",
                     (teacher["id"], title),
                 ).fetchone()
-                demo_questions = [
-                    ("Как получить данные из таблицы?", ["SELECT", "INSERT", "DELETE"], 0),
-                    ("Как добавить строку?", ["DROP", "INSERT", "SELECT"], 1),
-                    ("Что однозначно определяет строку?", ["Индекс", "Имя таблицы", "Первичный ключ"], 2),
-                    ("Как отфильтровать строки?", ["WHERE", "ORDER BY", "GROUP BY"], 0),
-                    ("Какая команда сортирует результат?", ["UPDATE", "ORDER BY", "DELETE"], 1),
-                ]
-                for prompt, options, correct in demo_questions:
+                for prompt, options, correct in questions:
                     add_question(db, test["id"], prompt, options, correct)
     click.echo("База подготовлена.")
 
@@ -155,7 +150,22 @@ def check_session_and_csrf():
         expected = session.get("csrf")
         submitted = request.form.get("csrf", "")
         if not expected or not hmac.compare_digest(expected.encode(), submitted.encode()):
-            abort(400, "Обновите страницу и повторите действие.")
+            if request.endpoint == "take_test" and request.form.get("action") == "save":
+                return {"error": "csrf"}, 400
+            return_to = url_for("index")
+            return_label = "Войти"
+            if request.endpoint in {"login", "register"}:
+                return_to = url_for(request.endpoint)
+                return_label = "Открыть форму заново"
+            elif session.get("user_id"):
+                return_label = "К списку тестов"
+                if request.url_rule and "GET" in request.url_rule.methods:
+                    return_to = url_for(request.endpoint, **request.view_args)
+                    return_label = "Открыть страницу заново"
+            return render_template(
+                "page.html", page="stale_form", title="Форма устарела",
+                return_to=return_to, return_label=return_label,
+            ), 400
 
 
 @app.after_request
