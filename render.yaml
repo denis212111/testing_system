@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: testing-system
+    runtime: python
+    region: singapore
+    plan: free
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: sh start-server.sh
+    healthCheckPath: /login
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
