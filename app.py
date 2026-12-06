@@ -48,7 +48,6 @@ def connect():
 @click.option("--demo", is_flag=True, help="Добавить демонстрационные аккаунты и шесть тестов.")
 def init_db(demo):
     with connect() as db:
-        db.execute("SELECT pg_advisory_xact_lock(hashtext('testing_system:init-db'))")
         db.execute((ROOT / "schema.sql").read_text(encoding="utf-8"))
         if demo:
             for username, password, role in (
