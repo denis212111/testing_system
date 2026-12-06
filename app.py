@@ -3,6 +3,7 @@ import os
 import secrets
 from functools import wraps
 from datetime import datetime, timedelta, timezone
+from math import ceil
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -20,12 +21,19 @@ from spreadsheet import results_workbook
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
 TEST_TIMEZONE = ZoneInfo(os.getenv("TEST_TIMEZONE", "Asia/Irkutsk"))
+AUTH_WINDOW = timedelta(minutes=15)
+SESSION_LIFETIME = timedelta(hours=8)
+UNKNOWN_PASSWORD_HASH = generate_password_hash(secrets.token_hex(32))
 
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
     MAX_CONTENT_LENGTH=64_000,
+    PERMANENT_SESSION_LIFETIME=SESSION_LIFETIME,
+    SESSION_REFRESH_EACH_REQUEST=False,
+    SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE") == "1",
 )
 
 
@@ -95,7 +103,7 @@ def create_user(username, password, role):
     with connect() as db:
         return db.execute(
             "INSERT INTO users (username, password_hash, role) VALUES (%s, %s, %s) "
-            "ON CONFLICT (username) DO NOTHING RETURNING id, username, role",
+            "ON CONFLICT (username) DO NOTHING RETURNING id, username, role, session_version",
             (username, password_hash, role),
         ).fetchone()
 
@@ -128,12 +136,74 @@ app.jinja_env.globals["test_timezone"] = TEST_TIMEZONE
 
 
 @app.before_request
-def check_csrf():
+def check_session_and_csrf():
+    if request.endpoint == "static":
+        return
+    if "user_id" in session:
+        version = session.get("session_version")
+        expires_at = session.get("expires_at", 0)
+        user = None
+        if version is not None and expires_at > datetime.now(timezone.utc).timestamp():
+            with connect() as db:
+                user = db.execute(
+                    "SELECT role, session_version FROM users WHERE id = %s",
+                    (session["user_id"],),
+                ).fetchone()
+        if not user or user["session_version"] != version or user["role"] != session.get("role"):
+            session.clear()
     if request.method == "POST":
         expected = session.get("csrf")
         submitted = request.form.get("csrf", "")
         if not expected or not hmac.compare_digest(expected.encode(), submitted.encode()):
             abort(400, "Обновите страницу и повторите действие.")
+
+
+@app.after_request
+def secure_response(response):
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
+        "form-action 'self'; object-src 'none'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if request.endpoint != "static":
+        response.headers["Cache-Control"] = "no-store"
+    if app.config["SESSION_COOKIE_SECURE"]:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
+def auth_wait(*limits):
+    now = datetime.now(timezone.utc)
+    with connect() as db:
+        db.execute("DELETE FROM auth_limits WHERE expires_at < %s", (now - AUTH_WINDOW,))
+        for scope, subject, maximum in limits:
+            accepted = db.execute(
+                """
+                INSERT INTO auth_limits (scope, subject, attempts, expires_at) VALUES (%s, %s, 1, %s)
+                ON CONFLICT (scope, subject) DO UPDATE SET
+                    attempts = CASE WHEN auth_limits.expires_at <= %s THEN 1 ELSE auth_limits.attempts + 1 END,
+                    expires_at = CASE WHEN auth_limits.expires_at <= %s THEN EXCLUDED.expires_at ELSE auth_limits.expires_at END
+                WHERE auth_limits.expires_at <= %s OR auth_limits.attempts < %s
+                RETURNING expires_at
+                """, (scope, subject, now + AUTH_WINDOW, now, now, now, maximum),
+            ).fetchone()
+            if not accepted:
+                bucket = db.execute(
+                    "SELECT expires_at FROM auth_limits WHERE scope = %s AND subject = %s", (scope, subject),
+                ).fetchone()
+                return max(1, ceil((bucket["expires_at"] - now).total_seconds())) if bucket else 1
+    return 0
+
+
+def too_many_attempts(wait):
+    minutes = ceil(wait / 60)
+    return (
+        render_template("page.html", page="limited", title="Слишком много попыток", wait_minutes=minutes),
+        429,
+        {"Retry-After": str(wait)},
+    )
 
 
 def role_required(role):
@@ -156,20 +226,40 @@ def index():
 
 def sign_in(user):
     session.clear()
-    session.update(user_id=user["id"], role=user["role"], username=user["username"])
+    session.permanent = True
+    session.update(
+        user_id=user["id"], role=user["role"], username=user["username"],
+        session_version=user["session_version"],
+        expires_at=(datetime.now(timezone.utc) + SESSION_LIFETIME).timestamp(),
+    )
     return redirect(url_for("index"))
 
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        limits = [("login_ip", request.remote_addr or "", 40)]
+        if 1 <= len(username) <= 80 and "\x00" not in username:
+            limits.append(("login_user", username, 8))
+        wait = auth_wait(*limits)
+        if wait:
+            return too_many_attempts(wait)
+
+        user = None
         with connect() as db:
-            user = db.execute(
-                "SELECT * FROM users WHERE username = %s",
-                (request.form.get("username", "").strip(),),
-            ).fetchone()
-        if user and check_password_hash(user["password_hash"], request.form.get("password", "")):
-            return sign_in(user)
+            if len(limits) == 2:
+                user = db.execute(
+                    "SELECT id, username, role, password_hash, session_version FROM users WHERE username = %s",
+                    (username,),
+                ).fetchone()
+            stored_hash = user["password_hash"] if user else UNKNOWN_PASSWORD_HASH
+            matches = check_password_hash(stored_hash, request.form.get("password", ""))
+            if user and matches:
+                db.execute(
+                    "DELETE FROM auth_limits WHERE scope = 'login_user' AND subject = %s", (username,),
+                )
+                return sign_in(user)
         flash("Неверный логин или пароль.")
     return render_template("page.html", page="login", title="Вход")
 
@@ -181,6 +271,9 @@ def register():
 
     username = ""
     if request.method == "POST":
+        wait = auth_wait(("register_ip", request.remote_addr or "", 10))
+        if wait:
+            return too_many_attempts(wait)
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         confirmation = request.form.get("confirm_password", "")
@@ -303,6 +396,9 @@ def change_password():
     user_id = session.get("user_id")
     if user_id is None:
         return redirect(url_for("login"))
+    wait = auth_wait(("password_user", str(user_id), 8))
+    if wait:
+        return too_many_attempts(wait)
 
     current = request.form.get("current_password", "")
     new = request.form.get("new_password", "")
@@ -316,17 +412,21 @@ def change_password():
     else:
         with connect() as db:
             user = db.execute(
-                "SELECT password_hash FROM users WHERE id = %s FOR UPDATE",
-                (user_id,),
+                "SELECT password_hash FROM users WHERE id = %s AND session_version = %s FOR UPDATE",
+                (user_id, session["session_version"]),
             ).fetchone()
             if user and check_password_hash(user["password_hash"], current):
-                db.execute(
-                    "UPDATE users SET password_hash = %s WHERE id = %s",
+                updated = db.execute(
+                    "UPDATE users SET password_hash = %s, session_version = session_version + 1 "
+                    "WHERE id = %s RETURNING session_version",
                     (generate_password_hash(new), user_id),
-                )
-                flash("Пароль изменён.")
+                ).fetchone()
             else:
                 flash("Текущий пароль указан неверно.")
+                return redirect(url_for("account") + "#password")
+        session["session_version"] = updated["session_version"]
+        session.pop("csrf", None)
+        flash("Пароль изменён. Остальные сеансы завершены.")
     return redirect(url_for("account") + "#password")
 
 
@@ -607,7 +707,8 @@ def read_selections(questions):
 @role_required("student")
 def take_test(test_id):
     student_id = session["user_id"]
-    saving = request.method == "POST" and request.form.get("action") == "save"
+    action = request.form.get("action") if request.method == "POST" else None
+    saving = action == "save"
 
     def show_result(attempt_id):
         location = url_for("result", attempt_id=attempt_id)
@@ -639,6 +740,10 @@ def take_test(test_id):
             if test["due_at"] and test["due_at"] <= now:
                 flash("Срок сдачи этого теста прошёл.")
                 return redirect(url_for("student"))
+            if request.method != "POST":
+                return render_template("page.html", page="start", title=test["title"], test=test)
+            if action != "start":
+                abort(409, "Сначала начните тест со страницы задания.")
             limits = [test["due_at"]] if test["due_at"] else []
             if test["duration_minutes"]:
                 limits.append(now + timedelta(minutes=test["duration_minutes"]))
@@ -648,10 +753,8 @@ def take_test(test_id):
                 ON CONFLICT (student_id, test_id) DO NOTHING
                 """, (student_id, test_id, min(limits, default=None)),
             )
-            run = db.execute(
-                "SELECT * FROM test_runs WHERE student_id = %s AND test_id = %s FOR UPDATE",
-                (student_id, test_id),
-            ).fetchone()
+        if action == "start":
+            return redirect(url_for("take_test", test_id=test_id), code=303)
 
         attempt = find_attempt(db, student_id, test_id)
         if attempt:

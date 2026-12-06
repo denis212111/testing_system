@@ -81,16 +81,18 @@ main.login { padding-top: clamp(44px, 11vw, 110px); }
   position: relative; width: 100%; height: 9px; margin-top: 12px;
   overflow: hidden; border-radius: 20px; background: #e9e7f8;
 }
-.meter progress { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.meter progress { display: block; width: 100%; height: 100%; accent-color: var(--primary); }
+.meter-ready progress { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .meter-fill {
-  display: block; width: 100%; height: 100%; border-radius: inherit;
+  display: none; width: 100%; height: 100%; border-radius: inherit;
   background: linear-gradient(90deg, var(--primary), #7469de);
   transform-origin: left center; transform: scaleX(var(--level));
 }
+.meter-ready .meter-fill { display: block; }
 .section-title { margin: 26px 0 14px; font-size: 1.35rem; }
 .test-card { display: flex; flex-direction: column; align-items: flex-start; }
 .test-card h3, .review h3 { margin: 10px 0 5px; font-size: 1.14rem; overflow-wrap: anywhere; }
-.test-card .button { margin-top: auto; }
+.test-card .button, .test-card-start { margin-top: auto; }
 .test-card h3:last-of-type { margin-bottom: 12px; }
 .pill {
   display: inline-block; font-size: .8rem; font-weight: 700;

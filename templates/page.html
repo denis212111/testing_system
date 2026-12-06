@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ title }} · Тестирование</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script defer src="{{ url_for('static', filename='meters.js') }}"></script>
 </head>
 <body>
 {% macro csrf() %}<input type="hidden" name="csrf" value="{{ csrf_token() }}">{% endmacro %}
 {% macro local_date(date) %}{{ date.astimezone(test_timezone).strftime('%d.%m.%Y %H:%M') }}{% endmacro %}
 {% macro meter(value, maximum, label, progress_id=none) %}
-  <div class="meter" style="--level: {{ value / maximum if maximum else 0 }}">
+  <div class="meter" data-level="{{ value / maximum if maximum else 0 }}">
     <progress{% if progress_id %} id="{{ progress_id }}"{% endif %} value="{{ value }}" max="{{ maximum or 1 }}" aria-label="{{ label }}"></progress>
     <span class="meter-fill" aria-hidden="true"></span>
   </div>
@@ -42,8 +43,8 @@
     {% endif %}
   </nav>
 </header>
-<main class="{{ 'login' if page in ['login', 'register'] else '' }}">
-  {% if page in ['edit', 'results', 'take', 'result', 'groups'] %}
+<main class="{{ 'login' if page in ['login', 'register', 'limited'] else '' }}">
+  {% if page in ['edit', 'results', 'start', 'take', 'result', 'groups'] %}
     <a class="back" href="{{ url_for('index') }}">← К списку тестов</a>
   {% endif %}
   {% if page in ['student', 'account'] %}
@@ -81,6 +82,9 @@
       <button>Создать аккаунт</button>
     </form>
     <p class="auth-switch">Уже есть аккаунт? <a href="{{ url_for('login') }}">Войти</a></p>
+  {% elif page == 'limited' %}
+    <p class="card">Повторите попытку через {{ wait_minutes }} мин.</p>
+    <a class="button secondary" href="{{ url_for('index') }}">На главную</a>
   {% elif page == 'account' %}
     <section class="metrics" aria-label="Личная статистика">
       {% for label, value in summary.items() %}
@@ -289,14 +293,26 @@
           {% if test.attempt_id %}
             <p>{{ test.score }} из {{ test.total }} правильных ответов</p>
             <a class="button secondary" href="{{ url_for('result', attempt_id=test.attempt_id) }}">Посмотреть результат</a>
+          {% elif not test.closed and test.started %}
+            <a class="button" href="{{ url_for('take_test', test_id=test.id) }}">Продолжить тест →</a>
           {% elif not test.closed %}
-            <a class="button" href="{{ url_for('take_test', test_id=test.id) }}">{{ 'Продолжить тест' if test.started else 'Начать тест' }} →</a>
+            <form class="test-card-start" method="post" action="{{ url_for('take_test', test_id=test.id) }}">
+              {{ csrf() }}
+              <button name="action" value="start">Начать тест →</button>
+            </form>
           {% endif %}
         </article>
       {% else %}
         <p class="card">Преподаватель ещё не опубликовал тесты.</p>
       {% endfor %}
     </section>
+  {% elif page == 'start' %}
+    <form class="card fields" method="post">
+      {{ csrf() }}
+      {% if test.duration_minutes %}<p>Лимит времени — {{ test.duration_minutes }} мин с момента начала.</p>{% endif %}
+      {% if test.due_at %}<p>Сдать до {{ local_date(test.due_at) }} ({{ test_timezone.key }})</p>{% endif %}
+      <button name="action" value="start">Начать тест</button>
+    </form>
   {% elif page == 'take' %}
     <p>Выберите один вариант для каждого вопроса. Пропущенный вопрос приносит 0 баллов.</p>
     <form method="post" id="test-form" data-total="{{ questions | length }}"{% if remaining_ms is not none %} data-remaining="{{ remaining_ms }}"{% endif %}>

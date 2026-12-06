@@ -4,6 +4,16 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('teacher', 'student'))
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS auth_limits (
+    scope TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    attempts INTEGER NOT NULL CHECK (attempts > 0),
+    expires_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (scope, subject)
+);
+CREATE INDEX IF NOT EXISTS auth_limits_expiry ON auth_limits(expires_at);
 CREATE TABLE IF NOT EXISTS tests (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     teacher_id INTEGER NOT NULL REFERENCES users(id),
