@@ -9,6 +9,12 @@
 <body>
 {% macro csrf() %}<input type="hidden" name="csrf" value="{{ csrf_token() }}">{% endmacro %}
 {% macro local_date(date) %}{{ date.astimezone(test_timezone).strftime('%d.%m.%Y %H:%M') }}{% endmacro %}
+{% macro meter(value, maximum, label, progress_id=none) %}
+  <div class="meter" style="--level: {{ value / maximum if maximum else 0 }}">
+    <progress{% if progress_id %} id="{{ progress_id }}"{% endif %} value="{{ value }}" max="{{ maximum or 1 }}" aria-label="{{ label }}"></progress>
+    <span class="meter-fill" aria-hidden="true"></span>
+  </div>
+{% endmacro %}
 {% macro question_fields(question=none) %}
   <label>Вопрос <input name="prompt" maxlength="400" value="{{ question.prompt if question else '' }}" required></label>
   {% for i in range(3) %}
@@ -74,7 +80,7 @@
             {% set percent = (100 * item.score / item.total) | round(1) %}
             <div class="chart-row">
               <span>{{ item.title }}</span>
-              <progress max="100" value="{{ percent }}" aria-label="Результат: {{ item.title }}"></progress>
+              {{ meter(percent, 100, 'Результат: ' ~ item.title) }}
               <strong>{{ percent | string | replace('.0', '') | replace('.', ',') }}%</strong>
             </div>
           {% endfor %}
@@ -247,7 +253,7 @@
       <article class="card metric">
         <h2>Пройдено тестов</h2>
         <strong>{{ completed_count }} / {{ tests | length }}</strong>
-        <progress value="{{ completed_count }}" max="{{ (tests | length) or 1 }}" aria-label="Доля пройденных тестов"></progress>
+        {{ meter(completed_count, tests | length, 'Доля пройденных тестов') }}
       </article>
       <article class="card metric">
         <h2>Осталось пройти</h2>
@@ -285,7 +291,7 @@
           <strong id="answer-count">Отвечено {{ selections | length }} из {{ questions | length }}</strong>
           {% if remaining_ms is not none %}<span class="pill timer">Осталось <output id="test-timer" aria-live="off"></output></span>{% endif %}
         </div>
-        <progress id="answer-progress" value="{{ selections | length }}" max="{{ questions | length }}" aria-label="Число отвеченных вопросов"></progress>
+        {{ meter(selections | length, questions | length, 'Число отвеченных вопросов', 'answer-progress') }}
         <p class="save-status" id="save-status" role="status"></p>
       </section>
       {% for question in questions %}
@@ -343,7 +349,7 @@
         {% for item in question_stats if item.recorded %}
           <article class="question-stat">
             <div class="row"><h3>{{ item.prompt }}</h3><span class="pill {{ 'mistake' if item.wrong else 'success' }}">Ошибки: {{ item.wrong }}</span></div>
-            <progress max="{{ item.recorded }}" value="{{ item.correct }}" aria-label="Верные ответы: {{ item.prompt }}"></progress>
+            {{ meter(item.correct, item.recorded, 'Верные ответы: ' ~ item.prompt) }}
             <p>Верно: {{ item.correct }} из {{ item.recorded }} · Пропуски: {{ item.skipped }}</p>
           </article>
         {% else %}<p>Для этих попыток подробные ответы отсутствуют.</p>{% endfor %}
