@@ -2,20 +2,24 @@ import hmac
 import os
 import secrets
 from functools import wraps
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import click
 import psycopg
 from dotenv import load_dotenv
 from flask import (
-    Flask, abort, flash, redirect, render_template, request, session, url_for,
+    Flask, abort, flash, redirect, render_template, request, send_file, session, url_for,
 )
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from werkzeug.security import check_password_hash, generate_password_hash
+from spreadsheet import results_workbook
 
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
+TEST_TIMEZONE = ZoneInfo(os.getenv("TEST_TIMEZONE", "Asia/Irkutsk"))
 
 app = Flask(__name__)
 app.config.update(
@@ -115,6 +119,7 @@ def csrf_token():
 
 app.jinja_env.globals["csrf_token"] = csrf_token
 app.jinja_env.globals["utc"] = timezone.utc
+app.jinja_env.globals["test_timezone"] = TEST_TIMEZONE
 
 
 @app.before_request
@@ -175,6 +180,7 @@ def account():
 
     with connect() as db:
         if role == "student":
+            finish_expired_runs(db, student_id=user_id)
             activity = db.execute(
                 """
                 SELECT a.id, t.title, a.score, a.total, a.submitted_at
@@ -210,6 +216,51 @@ def account():
     return render_template(
         "page.html", page="account", title="Личный кабинет", activity=activity, summary=summary
     )
+
+
+@app.route("/teacher/groups", methods=["GET", "POST"])
+@role_required("teacher")
+def groups():
+    teacher_id = session["user_id"]
+    with connect() as db:
+        if request.method == "POST":
+            if request.form.get("action") == "create":
+                name = request.form.get("name", "").strip()
+                if 1 <= len(name) <= 80:
+                    group = db.execute(
+                        "INSERT INTO study_groups (teacher_id, name) VALUES (%s, %s) "
+                        "ON CONFLICT DO NOTHING RETURNING id", (teacher_id, name),
+                    ).fetchone()
+                    flash("Группа создана." if group else "Группа с таким названием уже есть.")
+                else:
+                    flash("Введите название группы длиной до 80 символов.")
+            elif request.form.get("action") == "members":
+                group_id = request.form.get("group_id", type=int)
+                group = db.execute(
+                    "SELECT id FROM study_groups WHERE id = %s AND teacher_id = %s FOR UPDATE",
+                    (group_id, teacher_id),
+                ).fetchone()
+                if not group:
+                    abort(404)
+                selected = request.form.getlist("student_id", type=int)
+                db.execute("DELETE FROM group_students WHERE group_id = %s", (group_id,))
+                db.execute(
+                    "INSERT INTO group_students (group_id, student_id) "
+                    "SELECT %s, id FROM users WHERE role = 'student' AND id = ANY(%s)",
+                    (group_id, selected),
+                )
+                flash("Состав группы сохранён.")
+            else:
+                abort(400)
+            return redirect(url_for("groups"))
+        study_groups = db.execute(
+            """
+            SELECT g.id, g.name, ARRAY(SELECT student_id FROM group_students WHERE group_id = g.id) AS members
+            FROM study_groups g WHERE g.teacher_id = %s ORDER BY g.name
+            """, (teacher_id,),
+        ).fetchall()
+        students = db.execute("SELECT id, username FROM users WHERE role = 'student' ORDER BY username").fetchall()
+    return render_template("page.html", page="groups", title="Учебные группы", groups=study_groups, students=students)
 
 
 @app.post("/account/password")
@@ -265,7 +316,7 @@ def teacher():
 
 def owned_test(db, test_id):
     test = db.execute(
-        "SELECT * FROM tests WHERE id = %s AND teacher_id = %s FOR UPDATE",
+        "SELECT * FROM tests WHERE id = %s AND teacher_id = %s FOR NO KEY UPDATE",
         (test_id, session["user_id"]),
     ).fetchone()
     if not test:
@@ -285,6 +336,35 @@ def load_questions(db, test_id):
     return questions
 
 
+def save_test_settings(db, test_id):
+    duration = request.form.get("duration_minutes", "").strip()
+    due = request.form.get("due_at", "").strip()
+    group = request.form.get("group_id", "").strip()
+    try:
+        minutes = int(duration) if duration else None
+        due_at = datetime.strptime(due, "%Y-%m-%dT%H:%M").replace(tzinfo=TEST_TIMEZONE) if due else None
+        group_id = int(group) if group else None
+        if minutes is not None and not 1 <= minutes <= 180:
+            raise ValueError
+        if group_id is not None and not 1 <= group_id <= 2_147_483_647:
+            raise ValueError
+    except ValueError:
+        flash("Проверьте срок сдачи, группу и лимит времени от 1 до 180 минут.")
+        return
+    if group_id is not None and not db.execute(
+        "SELECT id FROM study_groups WHERE id = %s AND teacher_id = %s", (group_id, session["user_id"]),
+    ).fetchone():
+        abort(404)
+    if due_at and due_at <= datetime.now(timezone.utc):
+        flash("Укажите будущий срок сдачи.")
+        return
+    db.execute(
+        "UPDATE tests SET duration_minutes = %s, due_at = %s, group_id = %s WHERE id = %s",
+        (minutes, due_at, group_id, test_id),
+    )
+    flash("Условия прохождения сохранены.")
+
+
 @app.route("/teacher/tests/<int:test_id>", methods=["GET", "POST"])
 @role_required("teacher")
 def edit_test(test_id):
@@ -300,8 +380,12 @@ def edit_test(test_id):
                     db.execute("UPDATE tests SET title = %s WHERE id = %s", (title, test_id))
                 else:
                     flash("Введите название длиной до 120 символов.")
+            elif action == "settings":
+                save_test_settings(db, test_id)
             elif action == "publish":
-                if load_questions(db, test_id):
+                if test["due_at"] and test["due_at"] <= datetime.now(timezone.utc):
+                    flash("Срок сдачи уже прошёл. Измените его перед публикацией.")
+                elif load_questions(db, test_id):
                     db.execute("UPDATE tests SET published = TRUE WHERE id = %s", (test_id,))
                     flash("Тест опубликован.")
                 else:
@@ -336,7 +420,13 @@ def edit_test(test_id):
                 abort(400)
             return redirect(url_for("edit_test", test_id=test_id))
         questions = load_questions(db, test_id)
-    return render_template("page.html", page="edit", title=test["title"], test=test, questions=questions)
+        study_groups = db.execute(
+            "SELECT id, name FROM study_groups WHERE teacher_id = %s ORDER BY name",
+            (session["user_id"],),
+        ).fetchall()
+    return render_template(
+        "page.html", page="edit", title=test["title"], test=test, questions=questions, groups=study_groups,
+    )
 
 
 @app.get("/teacher/tests/<int:test_id>/results")
@@ -344,71 +434,212 @@ def edit_test(test_id):
 def results(test_id):
     with connect() as db:
         test = owned_test(db, test_id)
+        finish_expired_runs(db, test_id=test_id)
         attempts = db.execute(
             "SELECT a.*, u.username FROM attempts a JOIN users u ON a.student_id = u.id "
             "WHERE a.test_id = %s ORDER BY a.submitted_at DESC", (test_id,)
         ).fetchall()
-    return render_template("page.html", page="results", title=test["title"], attempts=attempts, test=test)
+        question_stats = db.execute(
+            """
+            SELECT q.prompt, COUNT(a.attempt_id) AS recorded,
+                   COUNT(*) FILTER (WHERE o.correct) AS correct,
+                   COUNT(*) FILTER (WHERE NOT o.correct) AS wrong,
+                   COUNT(a.attempt_id) FILTER (WHERE a.option_id IS NULL) AS skipped
+            FROM questions q
+            LEFT JOIN student_answers a ON a.question_id = q.id
+            LEFT JOIN answer_options o ON o.id = a.option_id
+            WHERE q.test_id = %s
+            GROUP BY q.id
+            ORDER BY q.id
+            """, (test_id,),
+        ).fetchall()
+    if request.args.get("format") == "xlsx":
+        return send_file(
+            results_workbook(attempts, question_stats, TEST_TIMEZONE),
+            download_name=f"results-{test_id}.xlsx", as_attachment=True,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    return render_template(
+        "page.html", page="results", title=test["title"], attempts=attempts, test=test,
+        question_stats=question_stats,
+    )
 
 
 @app.get("/student")
 @role_required("student")
 def student():
+    student_id = session["user_id"]
     with connect() as db:
+        finish_expired_runs(db, student_id=student_id)
         tests = db.execute(
-            "SELECT t.*, a.id AS attempt_id, a.score, a.total FROM tests t "
-            "LEFT JOIN attempts a ON a.test_id = t.id AND a.student_id = %s "
-            "WHERE t.published ORDER BY t.id DESC", (session["user_id"],)
+            """
+            SELECT t.*, g.name AS group_name, a.id AS attempt_id, a.score, a.total,
+                   r.student_id IS NOT NULL AS started
+            FROM tests t
+            LEFT JOIN attempts a ON a.test_id = t.id AND a.student_id = %(student)s
+            LEFT JOIN test_runs r ON r.test_id = t.id AND r.student_id = %(student)s
+            LEFT JOIN study_groups g ON g.id = t.group_id
+            LEFT JOIN group_students m ON m.group_id = t.group_id AND m.student_id = %(student)s
+            WHERE t.published AND (t.group_id IS NULL OR m.student_id IS NOT NULL
+                                   OR a.id IS NOT NULL OR r.student_id IS NOT NULL)
+            ORDER BY t.id DESC
+            """, {"student": student_id},
         ).fetchall()
     completed = [test for test in tests if test["attempt_id"] is not None]
+    now = datetime.now(timezone.utc)
+    for test in tests:
+        test["closed"] = bool(test["due_at"] and test["due_at"] <= now)
+    available = sum(not test["attempt_id"] and not test["closed"] for test in tests)
     correct = sum(test["score"] for test in completed)
     total = sum(test["total"] for test in completed)
     return render_template(
         "page.html", page="student", title="Мои тесты", tests=tests,
-        completed_count=len(completed), correct=correct, total=total,
+        completed_count=len(completed), available=available, correct=correct, total=total,
         accuracy=round(100 * correct / total, 1) if total else None,
     )
+
+
+def finish_run(db, run, questions, selections, submitted_at):
+    answers = []
+    score = 0
+    for question in questions:
+        selected = selections.get(str(question["id"]))
+        option = next((o for o in question["options"] if o["id"] == selected), None)
+        answers.append((question["id"], option["id"] if option else None))
+        score += int(option is not None and option["correct"])
+    attempt = db.execute(
+        """
+        INSERT INTO attempts (student_id, test_id, score, total, submitted_at)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (student_id, test_id) DO NOTHING RETURNING id
+        """,
+        (run["student_id"], run["test_id"], score, len(questions), submitted_at),
+    ).fetchone()
+    if not attempt:
+        return find_attempt(db, run["student_id"], run["test_id"])["id"]
+
+    with db.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO student_answers VALUES (%s, %s, %s, %s)",
+            [(attempt["id"], run["test_id"], question_id, option_id)
+             for question_id, option_id in answers],
+        )
+    db.execute(
+        "UPDATE test_runs SET answers = '{}', expires_at = NULL WHERE student_id = %s AND test_id = %s",
+        (run["student_id"], run["test_id"]),
+    )
+    return attempt["id"]
+
+
+def find_attempt(db, student_id, test_id):
+    return db.execute(
+        "SELECT id FROM attempts WHERE student_id = %s AND test_id = %s",
+        (student_id, test_id),
+    ).fetchone()
+
+
+def finish_expired_runs(db, *, student_id=None, test_id=None):
+    expired = db.execute(
+        """
+        SELECT * FROM test_runs
+        WHERE expires_at <= CURRENT_TIMESTAMP
+          AND student_id = COALESCE(%s::integer, student_id)
+          AND test_id = COALESCE(%s::integer, test_id)
+        ORDER BY student_id, test_id
+        FOR UPDATE
+        """, (student_id, test_id),
+    ).fetchall()
+    questions_by_test = {}
+    for run in expired:
+        if run["test_id"] not in questions_by_test:
+            questions_by_test[run["test_id"]] = load_questions(db, run["test_id"])
+        finish_run(db, run, questions_by_test[run["test_id"]], run["answers"], run["expires_at"])
+
+
+def read_selections(questions):
+    answers = {}
+    for question in questions:
+        raw = request.form.get(f"q{question['id']}")
+        if raw is not None:
+            option = next((o for o in question["options"] if str(o["id"]) == raw), None)
+            if option is None:
+                abort(400, "Вариант ответа не относится к вопросу.")
+            answers[str(question["id"])] = option["id"]
+    return answers
 
 
 @app.route("/student/tests/<int:test_id>", methods=["GET", "POST"])
 @role_required("student")
 def take_test(test_id):
     student_id = session["user_id"]
+    saving = request.method == "POST" and request.form.get("action") == "save"
+
+    def show_result(attempt_id):
+        location = url_for("result", attempt_id=attempt_id)
+        return {"result": location} if saving else redirect(location)
+
     with connect() as db:
-        test = db.execute("SELECT * FROM tests WHERE id = %s AND published", (test_id,)).fetchone()
+        test = db.execute(
+            """
+            SELECT t.*, EXISTS (
+                SELECT 1 FROM group_students WHERE group_id = t.group_id AND student_id = %s
+            ) AS group_member
+            FROM tests t WHERE t.id = %s AND t.published
+            """, (student_id, test_id),
+        ).fetchone()
         if not test:
             abort(404)
-        attempt = db.execute(
-            "SELECT id FROM attempts WHERE student_id = %s AND test_id = %s",
+        attempt = find_attempt(db, student_id, test_id)
+        if attempt:
+            return show_result(attempt["id"])
+
+        run = db.execute(
+            "SELECT * FROM test_runs WHERE student_id = %s AND test_id = %s FOR UPDATE",
             (student_id, test_id),
         ).fetchone()
-        if attempt:
-            return redirect(url_for("result", attempt_id=attempt["id"]))
-        questions = load_questions(db, test_id)
-        if request.method == "POST":
-            answers = []
-            score = 0
-            for question in questions:
-                raw = request.form.get(f"q{question['id']}")
-                option = next((o for o in question["options"] if str(o["id"]) == raw), None)
-                if raw is not None and option is None:
-                    abort(400, "Вариант ответа не относится к вопросу.")
-                answers.append((question["id"], option["id"] if option else None))
-                score += int(option is not None and option["correct"])
-            attempt = db.execute(
-                "INSERT INTO attempts (student_id, test_id, score, total) VALUES (%s, %s, %s, %s) "
-                "ON CONFLICT (student_id, test_id) DO NOTHING RETURNING id",
-                (student_id, test_id, score, len(questions)),
+        if run is None:
+            if test["group_id"] is not None and not test["group_member"]:
+                abort(404)
+            now = datetime.now(timezone.utc)
+            if test["due_at"] and test["due_at"] <= now:
+                flash("Срок сдачи этого теста прошёл.")
+                return redirect(url_for("student"))
+            limits = [test["due_at"]] if test["due_at"] else []
+            if test["duration_minutes"]:
+                limits.append(now + timedelta(minutes=test["duration_minutes"]))
+            db.execute(
+                """
+                INSERT INTO test_runs (student_id, test_id, expires_at) VALUES (%s, %s, %s)
+                ON CONFLICT (student_id, test_id) DO NOTHING
+                """, (student_id, test_id, min(limits, default=None)),
+            )
+            run = db.execute(
+                "SELECT * FROM test_runs WHERE student_id = %s AND test_id = %s FOR UPDATE",
+                (student_id, test_id),
             ).fetchone()
-            if not attempt:
-                return redirect(url_for("take_test", test_id=test_id))
-            for question_id, option_id in answers:
-                db.execute(
-                    "INSERT INTO student_answers VALUES (%s, %s, %s, %s)",
-                    (attempt["id"], test_id, question_id, option_id),
-                )
-            return redirect(url_for("result", attempt_id=attempt["id"]))
-    return render_template("page.html", page="take", title=test["title"], questions=questions)
+
+        attempt = find_attempt(db, student_id, test_id)
+        if attempt:
+            return show_result(attempt["id"])
+        questions = load_questions(db, test_id)
+        now = datetime.now(timezone.utc)
+        expires_at = run["expires_at"]
+        if expires_at and now >= expires_at:
+            return show_result(finish_run(db, run, questions, run["answers"], expires_at))
+        if request.method == "POST":
+            selections = read_selections(questions)
+            if not saving:
+                return show_result(finish_run(db, run, questions, selections, now))
+            db.execute(
+                "UPDATE test_runs SET answers = answers || %s WHERE student_id = %s AND test_id = %s",
+                (Jsonb(selections), student_id, test_id),
+            )
+            return {"saved": True}
+
+    return render_template(
+        "page.html", page="take", title=test["title"], questions=questions, selections=run["answers"],
+        remaining_ms=max(1, int((expires_at - now).total_seconds() * 1000)) if expires_at else None,
+    )
 
 
 @app.get("/student/attempts/<int:attempt_id>")

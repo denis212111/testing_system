@@ -8,6 +8,7 @@
 </head>
 <body>
 {% macro csrf() %}<input type="hidden" name="csrf" value="{{ csrf_token() }}">{% endmacro %}
+{% macro local_date(date) %}{{ date.astimezone(test_timezone).strftime('%d.%m.%Y %H:%M') }}{% endmacro %}
 {% macro question_fields(question=none) %}
   <label>Вопрос <input name="prompt" maxlength="400" value="{{ question.prompt if question else '' }}" required></label>
   {% for i in range(3) %}
@@ -27,13 +28,16 @@
   <nav>
     <a class="brand" href="{{ url_for('index') }}"><span class="brand-icon" aria-hidden="true">✓</span> Тестирование</a>
     {% if session.user_id %}
+      {% if session.role == 'teacher' %}
+        <a class="profile account-link" href="{{ url_for('groups') }}"{% if page == 'groups' %} aria-current="page"{% endif %}>Группы</a>
+      {% endif %}
       <a class="profile account-link" href="{{ url_for('account') }}"{% if page == 'account' %} aria-current="page"{% endif %}>Личный кабинет</a>
       <form method="post" action="{{ url_for('logout') }}">{{ csrf() }}<button class="secondary">Выйти</button></form>
     {% endif %}
   </nav>
 </header>
 <main class="{{ 'login' if page == 'login' else '' }}">
-  {% if page in ['edit', 'results', 'take', 'result'] %}
+  {% if page in ['edit', 'results', 'take', 'result', 'groups'] %}
     <a class="back" href="{{ url_for('index') }}">← К списку тестов</a>
   {% endif %}
   {% if page in ['student', 'account'] %}
@@ -62,6 +66,22 @@
         <article class="card metric"><h2>{{ label }}</h2><strong>{{ value }}</strong></article>
       {% endfor %}
     </section>
+    {% if session.role == 'student' and activity %}
+      <section aria-labelledby="chart-title">
+        <h2 class="section-title" id="chart-title">Результаты по тестам</h2>
+        <div class="card chart">
+          {% for item in activity | reverse %}
+            {% set percent = (100 * item.score / item.total) | round(1) %}
+            <div class="chart-row">
+              <span>{{ item.title }}</span>
+              <progress max="100" value="{{ percent }}" aria-label="Результат: {{ item.title }}"></progress>
+              <strong>{{ percent | string | replace('.0', '') | replace('.', ',') }}%</strong>
+            </div>
+          {% endfor %}
+          <div class="chart-scale" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
+        </div>
+      </section>
+    {% endif %}
     <div class="account-grid">
       <section>
         {% if session.role == 'student' %}
@@ -120,15 +140,67 @@
         </div>
       </article>
     {% else %}<p>Создайте первый тест.</p>{% endfor %}
+  {% elif page == 'groups' %}
+    <form class="card fields" method="post">
+      {{ csrf() }}
+      <label>Название группы <input name="name" maxlength="80" placeholder="Например, ИС-405" required></label>
+      <button name="action" value="create">Создать группу</button>
+    </form>
+    {% for group in groups %}
+      <article class="card">
+        <div class="row"><h2>{{ group.name }}</h2><span class="pill">Студентов: {{ group.members | length }}</span></div>
+        {% if students %}
+          <details>
+            <summary>Изменить состав</summary>
+            <form class="fields" method="post">
+              {{ csrf() }}<input type="hidden" name="group_id" value="{{ group.id }}">
+              <fieldset class="member-list">
+                <legend>Студенты</legend>
+                {% for student in students %}
+                  <label><input type="checkbox" name="student_id" value="{{ student.id }}"{% if student.id in group.members %} checked{% endif %}> {{ student.username }}</label>
+                {% endfor %}
+              </fieldset>
+              <button name="action" value="members">Сохранить состав</button>
+            </form>
+          </details>
+        {% else %}<p>В системе пока нет аккаунтов студентов.</p>{% endif %}
+      </article>
+    {% endfor %}
   {% elif page == 'edit' %}
     {% if test.published %}
-      <p>Тест опубликован.</p>
+      <div class="card">
+        <span class="pill success">Опубликован</span>
+        <p>Доступ: {% for group in groups if group.id == test.group_id %}{{ group.name }}{% else %}все студенты{% endfor %}</p>
+        <p>Лимит: {{ (test.duration_minutes ~ ' мин') if test.duration_minutes else 'без ограничения' }}</p>
+        {% if test.due_at %}<p>Сдать до {{ local_date(test.due_at) }} ({{ test_timezone.key }})</p>{% endif %}
+      </div>
       <a class="button" href="{{ url_for('results', test_id=test.id) }}">Открыть ведомость</a>
     {% else %}
       <form class="card fields" method="post">
         {{ csrf() }}
         <label>Название теста <input name="title" value="{{ test.title }}" maxlength="120" required></label>
         <button class="secondary" name="action" value="rename">Сохранить название</button>
+      </form>
+      <form class="card fields" method="post">
+        {{ csrf() }}
+        <h2>Условия прохождения</h2>
+        <div class="settings-grid">
+          <label>Кому доступен тест
+            <select name="group_id">
+              <option value="">Всем студентам</option>
+              {% for group in groups %}
+                <option value="{{ group.id }}"{% if group.id == test.group_id %} selected{% endif %}>{{ group.name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Лимит, минуты
+            <input name="duration_minutes" type="number" min="1" max="180" placeholder="Без ограничения" value="{{ test.duration_minutes or '' }}">
+          </label>
+          <label>Сдать до ({{ test_timezone.key }})
+            <input name="due_at" type="datetime-local" value="{{ test.due_at.astimezone(test_timezone).strftime('%Y-%m-%dT%H:%M') if test.due_at else '' }}">
+          </label>
+        </div>
+        <button class="secondary" name="action" value="settings">Сохранить условия</button>
       </form>
     {% endif %}
     {% for question in questions %}
@@ -179,20 +251,25 @@
       </article>
       <article class="card metric">
         <h2>Осталось пройти</h2>
-        <strong>{{ (tests | length) - completed_count }}</strong>
+        <strong>{{ available }}</strong>
       </article>
     </section>
-    <h2 class="section-title">Доступные задания</h2>
+    <h2 class="section-title">Задания</h2>
     <section class="test-grid">
       {% for test in tests %}
         <article class="card test-card">
-          <span class="pill {{ 'success' if test.attempt_id else '' }}">{{ 'Пройден' if test.attempt_id else 'Доступен' }}</span>
+          <span class="pill {{ 'success' if test.attempt_id else 'mistake' if test.closed else '' }}">
+            {{ 'Пройден' if test.attempt_id else 'Срок прошёл' if test.closed else 'Начат' if test.started else 'Доступен' }}
+          </span>
           <h3>{{ test.title }}</h3>
+          {% if test.group_name %}<p>Группа {{ test.group_name }}</p>{% endif %}
+          {% if test.due_at %}<p>Сдать до {{ local_date(test.due_at) }} ({{ test_timezone.key }})</p>{% endif %}
+          {% if test.duration_minutes %}<p>Лимит {{ test.duration_minutes }} мин</p>{% endif %}
           {% if test.attempt_id %}
             <p>{{ test.score }} из {{ test.total }} правильных ответов</p>
             <a class="button secondary" href="{{ url_for('result', attempt_id=test.attempt_id) }}">Посмотреть результат</a>
-          {% else %}
-            <a class="button" href="{{ url_for('take_test', test_id=test.id) }}">Начать тест →</a>
+          {% elif not test.closed %}
+            <a class="button" href="{{ url_for('take_test', test_id=test.id) }}">{{ 'Продолжить тест' if test.started else 'Начать тест' }} →</a>
           {% endif %}
         </article>
       {% else %}
@@ -201,18 +278,27 @@
     </section>
   {% elif page == 'take' %}
     <p>Выберите один вариант для каждого вопроса. Пропущенный вопрос приносит 0 баллов.</p>
-    <form method="post">
+    <form method="post" id="test-form" data-total="{{ questions | length }}"{% if remaining_ms is not none %} data-remaining="{{ remaining_ms }}"{% endif %}>
       {{ csrf() }}
+      <section class="card test-progress" aria-label="Ход тестирования">
+        <div class="row">
+          <strong id="answer-count">Отвечено {{ selections | length }} из {{ questions | length }}</strong>
+          {% if remaining_ms is not none %}<span class="pill timer">Осталось <output id="test-timer" aria-live="off"></output></span>{% endif %}
+        </div>
+        <progress id="answer-progress" value="{{ selections | length }}" max="{{ questions | length }}" aria-label="Число отвеченных вопросов"></progress>
+        <p class="save-status" id="save-status" role="status"></p>
+      </section>
       {% for question in questions %}
         <fieldset class="card">
           <legend>{{ loop.index }}. {{ question.prompt }}</legend>
           {% for option in question.options %}
-            <label class="choice"><input type="radio" name="q{{ question.id }}" value="{{ option.id }}"> {{ option.label }}</label>
+            <label class="choice"><input type="radio" name="q{{ question.id }}" value="{{ option.id }}"{% if selections.get(question.id | string) == option.id %} checked{% endif %}> {{ option.label }}</label>
           {% endfor %}
         </fieldset>
       {% endfor %}
       <button>Отправить ответы</button>
     </form>
+    <script defer src="{{ url_for('static', filename='test.js') }}"></script>
   {% elif page == 'result' %}
     <section class="hero">
       <h2>Результат теста</h2>
@@ -237,17 +323,32 @@
       {% endfor %}
     {% endif %}
   {% elif page == 'results' %}
-    <h2>Ведомость результатов</h2>
+    <div class="row results-header">
+      <h2>Ведомость результатов</h2>
+      <a class="button secondary" href="{{ url_for('results', test_id=test.id, format='xlsx') }}">Скачать Excel</a>
+    </div>
     {% if attempts %}
       <div class="card table">
         <table>
-          <thead><tr><th>Студент</th><th>Баллы</th><th>Дата и время (UTC)</th></tr></thead>
+          <thead><tr><th>Студент</th><th>Баллы</th><th>Результат</th><th>Дата и время ({{ test_timezone.key }})</th></tr></thead>
           <tbody>{% for attempt in attempts %}
-            <tr><td>{{ attempt.username }}</td><td>{{ attempt.score }} из {{ attempt.total }}</td><td>{{ attempt.submitted_at.astimezone(utc).strftime('%d.%m.%Y %H:%M') }}</td></tr>
+            <tr><td>{{ attempt.username }}</td><td>{{ attempt.score }} из {{ attempt.total }}</td><td>{{ (100 * attempt.score / attempt.total) | round(1) | string | replace('.0', '') | replace('.', ',') }}%</td><td>{{ local_date(attempt.submitted_at) }}</td></tr>
           {% endfor %}</tbody>
         </table>
       </div>
     {% else %}<p>Студенты ещё не прошли тест.</p>{% endif %}
+    {% if attempts and question_stats %}
+      <h2 class="section-title">Статистика по вопросам</h2>
+      <section class="card">
+        {% for item in question_stats if item.recorded %}
+          <article class="question-stat">
+            <div class="row"><h3>{{ item.prompt }}</h3><span class="pill {{ 'mistake' if item.wrong else 'success' }}">Ошибки: {{ item.wrong }}</span></div>
+            <progress max="{{ item.recorded }}" value="{{ item.correct }}" aria-label="Верные ответы: {{ item.prompt }}"></progress>
+            <p>Верно: {{ item.correct }} из {{ item.recorded }} · Пропуски: {{ item.skipped }}</p>
+          </article>
+        {% else %}<p>Для этих попыток подробные ответы отсутствуют.</p>{% endfor %}
+      </section>
+    {% endif %}
   {% endif %}
 </main>
 </body>

@@ -44,3 +44,27 @@ CREATE TABLE IF NOT EXISTS student_answers (
     FOREIGN KEY (question_id, test_id) REFERENCES questions(id, test_id),
     FOREIGN KEY (option_id, question_id) REFERENCES answer_options(id, question_id)
 );
+CREATE TABLE IF NOT EXISTS study_groups (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    teacher_id INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL,
+    UNIQUE (teacher_id, name)
+);
+CREATE TABLE IF NOT EXISTS group_students (
+    group_id INTEGER NOT NULL REFERENCES study_groups(id) ON DELETE CASCADE,
+    student_id INTEGER NOT NULL REFERENCES users(id),
+    PRIMARY KEY (group_id, student_id)
+);
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS group_id INTEGER REFERENCES study_groups(id);
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ;
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS duration_minutes INTEGER
+    CHECK (duration_minutes BETWEEN 1 AND 180);
+
+CREATE TABLE IF NOT EXISTS test_runs (
+    student_id INTEGER NOT NULL REFERENCES users(id),
+    test_id INTEGER NOT NULL REFERENCES tests(id),
+    expires_at TIMESTAMPTZ,
+    answers JSONB NOT NULL DEFAULT '{}',
+    PRIMARY KEY (student_id, test_id)
+);
+CREATE INDEX IF NOT EXISTS test_runs_expiry ON test_runs(expires_at) WHERE expires_at IS NOT NULL;
