@@ -6,6 +6,14 @@ CREATE TABLE IF NOT EXISTS users (
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0;
 
+CREATE TABLE IF NOT EXISTS profiles (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    full_name TEXT NOT NULL DEFAULT '' CHECK (char_length(full_name) <= 100),
+    institution TEXT NOT NULL DEFAULT '' CHECK (char_length(institution) <= 120),
+    about TEXT NOT NULL DEFAULT '' CHECK (char_length(about) <= 500),
+    avatar BYTEA
+);
+
 CREATE TABLE IF NOT EXISTS auth_limits (
     scope TEXT NOT NULL,
     subject TEXT NOT NULL,
@@ -69,6 +77,7 @@ ALTER TABLE tests ADD COLUMN IF NOT EXISTS group_id INTEGER REFERENCES study_gro
 ALTER TABLE tests ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ;
 ALTER TABLE tests ADD COLUMN IF NOT EXISTS duration_minutes INTEGER
     CHECK (duration_minutes BETWEEN 1 AND 180);
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS topic TEXT CHECK (char_length(topic) <= 60);
 
 CREATE TABLE IF NOT EXISTS test_runs (
     student_id INTEGER NOT NULL REFERENCES users(id),

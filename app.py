@@ -3,6 +3,7 @@ import os
 import secrets
 from functools import wraps
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from math import ceil
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -13,10 +14,12 @@ from dotenv import load_dotenv
 from flask import (
     Flask, abort, flash, redirect, render_template, request, send_file, session, url_for,
 )
+from PIL import Image, ImageOps
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
-from demo_data import DEMO_TESTS
+from demo_data import DEMO_TESTS, DEMO_TOPICS
 from spreadsheet import results_workbook
 
 ROOT = Path(__file__).resolve().parent
@@ -24,6 +27,9 @@ load_dotenv(ROOT / ".env")
 TEST_TIMEZONE = ZoneInfo(os.getenv("TEST_TIMEZONE", "Asia/Irkutsk"))
 AUTH_WINDOW = timedelta(minutes=15)
 SESSION_LIFETIME = timedelta(hours=8)
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+AVATAR_MAX_PIXELS = 24_000_000
+PROFILE_LIMITS = {"full_name": 100, "institution": 120, "about": 500}
 UNKNOWN_PASSWORD_HASH = generate_password_hash(secrets.token_hex(32))
 
 app = Flask(__name__)
@@ -66,14 +72,18 @@ def init_db(demo):
                 raise click.ClickException("Логин teacher уже используется другим пользователем.")
             for title, questions in DEMO_TESTS.items():
                 exists = db.execute(
-                    "SELECT id FROM tests WHERE teacher_id = %s AND title = %s",
+                    "SELECT id FROM tests WHERE teacher_id = %s AND title = %s ORDER BY id LIMIT 1",
                     (teacher["id"], title),
                 ).fetchone()
                 if exists:
+                    db.execute(
+                        "UPDATE tests SET topic = %s WHERE id = %s AND topic IS NULL",
+                        (DEMO_TOPICS[title], exists["id"]),
+                    )
                     continue
                 test = db.execute(
-                    "INSERT INTO tests (teacher_id, title, published) VALUES (%s, %s, TRUE) RETURNING id",
-                    (teacher["id"], title),
+                    "INSERT INTO tests (teacher_id, title, topic, published) VALUES (%s, %s, %s, TRUE) RETURNING id",
+                    (teacher["id"], title, DEMO_TOPICS[title]),
                 ).fetchone()
                 for prompt, options, correct in questions:
                     add_question(db, test["id"], prompt, options, correct)
@@ -147,6 +157,8 @@ def check_session_and_csrf():
         if not user or user["session_version"] != version or user["role"] != session.get("role"):
             session.clear()
     if request.method == "POST":
+        if request.endpoint == "account_profile":
+            request.max_content_length = AVATAR_MAX_BYTES + 32 * 1024
         expected = session.get("csrf")
         submitted = request.form.get("csrf", "")
         if not expected or not hmac.compare_digest(expected.encode(), submitted.encode()):
@@ -166,6 +178,14 @@ def check_session_and_csrf():
                 "page.html", page="stale_form", title="Форма устарела",
                 return_to=return_to, return_label=return_label,
             ), 400
+
+
+@app.errorhandler(RequestEntityTooLarge)
+def request_too_large(error):
+    if request.endpoint == "account_profile" and session.get("user_id"):
+        flash("Фотография должна быть не больше 2 МБ.")
+        return redirect(url_for("account_profile"), code=303)
+    return error
 
 
 @app.after_request
@@ -309,6 +329,101 @@ def logout():
     return redirect(url_for("login"))
 
 
+def prepare_avatar(upload):
+    raw = upload.stream.read(AVATAR_MAX_BYTES + 1)
+    if len(raw) > AVATAR_MAX_BYTES:
+        raise ValueError("Фотография должна быть не больше 2 МБ.")
+    try:
+        with Image.open(BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as image:
+            if image.width * image.height > AVATAR_MAX_PIXELS:
+                raise ValueError("Выберите фотографию разрешением до 24 мегапикселей.")
+            if getattr(image, "is_animated", False):
+                raise ValueError("Выберите фотографию без анимации.")
+            image = ImageOps.exif_transpose(image)
+            image.thumbnail((512, 512), Image.Resampling.LANCZOS)
+            output = BytesIO()
+            image.convert("RGB").save(output, "JPEG", quality=86)
+            return output.getvalue()
+    except (OSError, SyntaxError, Image.DecompressionBombError) as error:
+        raise ValueError("Загрузите фотографию в формате JPG, PNG или WebP.") from error
+
+
+def save_profile(user_id, values):
+    if any(len(values[key]) > limit for key, limit in PROFILE_LIMITS.items()):
+        raise ValueError("Проверьте длину полей в профиле.")
+    if not all(not value or value.isprintable() for value in (values["full_name"], values["institution"])):
+        raise ValueError("Имя и учебное заведение нужно указать в одну строку.")
+    if any(not char.isprintable() and char not in "\r\n\t" for char in values["about"]):
+        raise ValueError("Поле «О себе» должно содержать обычный текст.")
+
+    upload = request.files.get("avatar")
+    remove_avatar = request.form.get("remove_avatar") == "1"
+    if upload and remove_avatar:
+        raise ValueError("Выберите одно действие: загрузить новую фотографию или удалить текущую.")
+    avatar = prepare_avatar(upload) if upload else None
+    with connect() as db:
+        db.execute(
+            """
+            INSERT INTO profiles (user_id, full_name, institution, about, avatar)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (user_id) DO UPDATE SET
+                full_name = EXCLUDED.full_name,
+                institution = EXCLUDED.institution,
+                about = EXCLUDED.about,
+                avatar = CASE WHEN %s THEN NULL ELSE COALESCE(EXCLUDED.avatar, profiles.avatar) END
+            """,
+            (user_id, values["full_name"], values["institution"], values["about"], avatar, remove_avatar),
+        )
+
+
+@app.get("/account/avatar")
+def account_avatar():
+    user_id = session.get("user_id")
+    if user_id is None:
+        abort(404)
+    with connect() as db:
+        profile = db.execute("SELECT avatar FROM profiles WHERE user_id = %s", (user_id,)).fetchone()
+    if not profile or profile["avatar"] is None:
+        abort(404)
+    return send_file(BytesIO(profile["avatar"]), mimetype="image/jpeg")
+
+
+def load_profile(db, user_id):
+    return db.execute(
+        "SELECT full_name, institution, about, avatar IS NOT NULL AS has_avatar "
+        "FROM profiles WHERE user_id = %s",
+        (user_id,),
+    ).fetchone()
+
+
+@app.route("/account/profile", methods=["GET", "POST"])
+def account_profile():
+    user_id = session.get("user_id")
+    if user_id is None:
+        return redirect(url_for("login"))
+
+    submitted = None
+    if request.method == "POST":
+        submitted = {key: request.form.get(key, "").strip() for key in PROFILE_LIMITS}
+        try:
+            save_profile(user_id, submitted)
+        except ValueError as error:
+            flash(str(error))
+        else:
+            flash("Профиль сохранён.")
+            return redirect(url_for("account"), code=303)
+
+    with connect() as db:
+        profile = load_profile(db, user_id)
+    fields = profile or dict.fromkeys(PROFILE_LIMITS, "")
+    if submitted is not None:
+        fields = {key: submitted[key][:limit] for key, limit in PROFILE_LIMITS.items()}
+    return render_template(
+        "page.html", page="profile", title="Редактирование профиля",
+        profile=profile, profile_fields=fields,
+    ), 400 if submitted is not None else 200
+
+
 @app.get("/account")
 def account():
     user_id = session.get("user_id")
@@ -317,6 +432,7 @@ def account():
         return redirect(url_for("login"))
 
     with connect() as db:
+        profile = load_profile(db, user_id)
         if role == "student":
             finish_expired_runs(db, student_id=user_id)
             activity = db.execute(
@@ -352,7 +468,8 @@ def account():
                 "Попыток студентов": sum(row["attempt_count"] for row in activity),
             }
     return render_template(
-        "page.html", page="account", title="Личный кабинет", activity=activity, summary=summary
+        "page.html", page="account", title="Личный кабинет", activity=activity, summary=summary,
+        profile=profile,
     )
 
 
@@ -440,23 +557,43 @@ def change_password():
     return redirect(url_for("account") + "#password")
 
 
+def filter_test_topics(tests):
+    topics = {}
+    for test in tests:
+        if test["topic"]:
+            topics.setdefault(test["topic"].casefold(), test["topic"])
+    topic_key = request.args.get("topic", "").strip().casefold()
+    selected = topics.get(topic_key, "")
+    if selected:
+        tests = [test for test in tests if (test["topic"] or "").casefold() == topic_key]
+    return tests, sorted(topics.values(), key=str.casefold), selected
+
+
 @app.route("/teacher", methods=["GET", "POST"])
 @role_required("teacher")
 def teacher():
     with connect() as db:
         if request.method == "POST":
             title = request.form.get("title", "").strip()
-            if 1 <= len(title) <= 120:
+            topic = request.form.get("topic", "").strip()
+            if not 1 <= len(title) <= 120 or not title.isprintable():
+                flash("Введите название длиной до 120 символов в одну строку.")
+            elif len(topic) > 60 or (topic and not topic.isprintable()):
+                flash("Введите тему длиной до 60 символов в одну строку.")
+            else:
                 test = db.execute(
-                    "INSERT INTO tests (teacher_id, title) VALUES (%s, %s) RETURNING id",
-                    (session["user_id"], title),
+                    "INSERT INTO tests (teacher_id, title, topic) VALUES (%s, %s, %s) RETURNING id",
+                    (session["user_id"], title, topic),
                 ).fetchone()
                 return redirect(url_for("edit_test", test_id=test["id"]))
-            flash("Введите название длиной до 120 символов.")
         tests = db.execute(
             "SELECT * FROM tests WHERE teacher_id = %s ORDER BY id DESC", (session["user_id"],)
         ).fetchall()
-    return render_template("page.html", page="teacher", title="Мои тесты", tests=tests)
+    tests, topics, selected_topic = filter_test_topics(tests)
+    return render_template(
+        "page.html", page="teacher", title="Мои тесты", tests=tests,
+        topics=topics, selected_topic=selected_topic,
+    )
 
 
 def owned_test(db, test_id):
@@ -516,9 +653,17 @@ def edit_test(test_id):
     with connect() as db:
         test = owned_test(db, test_id)
         if request.method == "POST":
+            action = request.form.get("action")
+            if action == "topic":
+                topic = request.form.get("topic", "").strip()
+                if len(topic) > 60 or (topic and not topic.isprintable()):
+                    flash("Введите тему длиной до 60 символов в одну строку.")
+                else:
+                    db.execute("UPDATE tests SET topic = %s WHERE id = %s", (topic, test_id))
+                    flash("Тема сохранена.")
+                return redirect(url_for("edit_test", test_id=test_id))
             if test["published"]:
                 abort(409, "Опубликованный тест закрыт для редактирования.")
-            action = request.form.get("action")
             if action == "rename":
                 title = request.form.get("title", "").strip()
                 if 1 <= len(title) <= 120:
@@ -637,8 +782,10 @@ def student():
     available = sum(not test["attempt_id"] and not test["closed"] for test in tests)
     correct = sum(test["score"] for test in completed)
     total = sum(test["total"] for test in completed)
+    tests, topics, selected_topic = filter_test_topics(tests)
     return render_template(
         "page.html", page="student", title="Мои тесты", tests=tests,
+        topics=topics, selected_topic=selected_topic,
         completed_count=len(completed), available=available, correct=correct, total=total,
         accuracy=round(100 * correct / total, 1) if total else None,
     )

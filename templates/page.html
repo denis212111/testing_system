@@ -1,15 +1,28 @@
 <!doctype html>
 <html lang="ru">
+{% set auth_page = page in ['login', 'register'] %}
+{% set product_name = 'Зачёт' %}
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ title }} · Тестирование</title>
+  <title>{{ title }} · {{ product_name }}</title>
+  <script src="{{ url_for('static', filename='theme.js') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script defer src="{{ url_for('static', filename='meters.js') }}"></script>
+  {% if topics %}
+    <script defer src="{{ url_for('static', filename='topic-filter.js') }}"></script>
+  {% endif %}
 </head>
-<body>
+<body{% if auth_page %} class="auth-page"{% elif page in ['teacher', 'student'] %} class="workspace-page"{% endif %}>
 {% macro csrf() %}<input type="hidden" name="csrf" value="{{ csrf_token() }}">{% endmacro %}
 {% macro local_date(date) %}{{ date.astimezone(test_timezone).strftime('%d.%m.%Y %H:%M') }}{% endmacro %}
+{% macro avatar(profile, display_name) %}
+  {% if profile and profile.has_avatar %}
+    <img class="profile-avatar" src="{{ url_for('account_avatar') }}" alt="Фото профиля" width="82" height="82">
+  {% else %}
+    <span class="profile-avatar" aria-hidden="true">{{ (display_name.split() | map('first') | join)[:2] | upper }}</span>
+  {% endif %}
+{% endmacro %}
 {% macro meter(value, maximum, label, progress_id=none) %}
   <div class="meter" data-level="{{ value / maximum if maximum else 0 }}">
     <progress{% if progress_id %} id="{{ progress_id }}"{% endif %} value="{{ value }}" max="{{ maximum or 1 }}" aria-label="{{ label }}"></progress>
@@ -31,6 +44,20 @@
     </select>
   </label>
 {% endmacro %}
+{% macro topic_filter(topics, selected_topic) %}
+  {% if topics %}
+    <nav id="topic-sidebar" class="topic-sidebar card" aria-labelledby="topics-heading">
+      <h2 id="topics-heading">Темы</h2>
+      <div class="topic-links">
+        <a href="{{ url_for(request.endpoint) }}"{% if not selected_topic %} aria-current="true"{% endif %}>Все темы</a>
+        {% for topic in topics %}
+          <a href="{{ url_for(request.endpoint, topic=topic) }}"{% if topic == selected_topic %} aria-current="true"{% endif %}>{{ topic }}</a>
+        {% endfor %}
+      </div>
+    </nav>
+    <div id="topic-status" class="visually-hidden" role="status"></div>
+  {% endif %}
+{% endmacro %}
 {% macro student_tests(items, heading, section_id) %}
   {% if items %}
     <section class="workspace-section" aria-labelledby="{{ section_id }}">
@@ -38,25 +65,28 @@
         <h2 id="{{ section_id }}">{{ heading }}</h2>
         <span class="section-count" aria-label="Количество тестов">{{ items | length }}</span>
       </div>
-      <div class="test-grid">
+      <div class="test-list">
         {% for test in items %}
           <article class="card test-card">
-            <h3>{{ test.title }}</h3>
-            {% if test.group_name or test.due_at or test.duration_minutes %}
-              <ul class="test-meta">
-                {% if test.group_name %}<li>Группа {{ test.group_name }}</li>{% endif %}
-                {% if test.due_at %}<li>Срок сдачи {{ local_date(test.due_at) }} ({{ test_timezone.key }})</li>{% endif %}
-                {% if test.duration_minutes %}<li>{{ test.duration_minutes }} мин на прохождение</li>{% endif %}
-              </ul>
-            {% endif %}
+            <div class="test-card-copy">
+              <h3>{{ test.title }}</h3>
+              {% if test.topic %}<span class="pill topic-label">{{ test.topic }}</span>{% endif %}
+              {% if test.group_name or test.due_at or test.duration_minutes %}
+                <ul class="test-meta">
+                  {% if test.group_name %}<li>Группа {{ test.group_name }}</li>{% endif %}
+                  {% if test.due_at %}<li>Срок сдачи {{ local_date(test.due_at) }} ({{ test_timezone.key }})</li>{% endif %}
+                  {% if test.duration_minutes %}<li>{{ test.duration_minutes }} мин на прохождение</li>{% endif %}
+                </ul>
+              {% endif %}
+              {% if test.attempt_id %}
+                <p class="test-result">{{ test.score }} из {{ test.total }} правильных ответов</p>
+              {% endif %}
+            </div>
             {% if test.attempt_id %}
-              <p class="test-result">{{ test.score }} из {{ test.total }} правильных ответов</p>
               <a class="button secondary" href="{{ url_for('result', attempt_id=test.attempt_id) }}">Посмотреть результат</a>
-            {% elif test.closed %}
-              <span class="pill mistake">Срок прошёл</span>
-            {% elif test.started %}
+            {% elif test.started and not test.closed %}
               <a class="button" href="{{ url_for('take_test', test_id=test.id) }}">Продолжить тест</a>
-            {% else %}
+            {% elif not test.closed %}
               <form class="test-card-start" method="post" action="{{ url_for('take_test', test_id=test.id) }}">
                 {{ csrf() }}
                 <button class="secondary" name="action" value="start">Начать тест</button>
@@ -68,34 +98,60 @@
     </section>
   {% endif %}
 {% endmacro %}
-<header>
-  <nav aria-label="Основное меню">
-    <a class="brand" href="{{ url_for('index') }}"><span class="brand-icon" aria-hidden="true">✓</span> Тестирование</a>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>{{ product_name }}</span>
+    </a>
     {% if session.user_id %}
-      <a class="profile account-link" href="{{ url_for('index') }}"{% if page in ['student', 'teacher', 'edit', 'results', 'start', 'take', 'result'] %} aria-current="{{ 'page' if page in ['student', 'teacher'] else 'true' }}"{% endif %}>Мои тесты</a>
-      {% if session.role == 'teacher' %}
-        <a class="profile account-link" href="{{ url_for('groups') }}"{% if page == 'groups' %} aria-current="page"{% endif %}>Группы</a>
-      {% endif %}
-      <a class="profile account-link" href="{{ url_for('account') }}"{% if page == 'account' %} aria-current="page"{% endif %}>Личный кабинет</a>
-      <form method="post" action="{{ url_for('logout') }}">{{ csrf() }}<button class="secondary">Выйти</button></form>
+      <nav class="header-nav" aria-label="Основное меню">
+        <a class="account-link" href="{{ url_for('index') }}"{% if page in ['student', 'teacher', 'edit', 'results', 'start', 'take', 'result'] %} aria-current="{{ 'page' if page in ['student', 'teacher'] else 'true' }}"{% endif %}>Мои тесты</a>
+        {% if session.role == 'teacher' %}
+          <a class="account-link" href="{{ url_for('groups') }}"{% if page == 'groups' %} aria-current="page"{% endif %}>Группы</a>
+        {% endif %}
+        <a class="account-link" href="{{ url_for('account') }}"{% if page in ['account', 'profile'] %} aria-current="{{ 'page' if page == 'account' else 'true' }}"{% endif %}>Личный кабинет</a>
+      </nav>
     {% endif %}
-  </nav>
+    <div class="header-actions">
+      <button class="theme-toggle" type="button" aria-label="Тёмная тема" aria-pressed="false" title="Тёмная тема" hidden>
+        <span class="theme-moon" aria-hidden="true">☾</span>
+        <span class="theme-sun" aria-hidden="true">☀</span>
+      </button>
+      {% if session.user_id %}
+        <form method="post" action="{{ url_for('logout') }}">
+          {{ csrf() }}
+          <button class="logout-button"><span class="logout-icon" aria-hidden="true"></span>Выйти</button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
 </header>
-<main class="{{ 'login' if page in ['login', 'register', 'limited'] else '' }}">
+<main{% if auth_page %} class="auth-panel"{% elif page == 'limited' %} class="login"{% elif page == 'profile' %} class="profile-page"{% endif %}>
   {% if page in ['edit', 'results', 'start', 'take', 'result', 'groups'] %}
     <a class="back" href="{{ url_for('index') }}">← К списку тестов</a>
+  {% elif page == 'profile' %}
+    <a class="back" href="{{ url_for('account') }}">← В личный кабинет</a>
+  {% endif %}
+  {% if page in ['account', 'profile'] %}
+    {% set display_name = profile.full_name if profile and profile.full_name else session.username %}
   {% endif %}
   {% if page == 'account' %}
-    <section class="hero">
-      <h1>{{ title }}</h1>
-      <p>{{ session.username }} · {{ 'Преподаватель' if session.role == 'teacher' else 'Студент' }}</p>
+    <section class="hero profile-hero">
+      {{ avatar(profile, display_name) }}
+      <div class="profile-heading">
+        <h1>{{ title }}</h1>
+        <p class="profile-name">{{ display_name }}</p>
+        <p>{{ 'Преподаватель' if session.role == 'teacher' else 'Студент' }}{% if profile and profile.institution %} · {{ profile.institution }}{% endif %}</p>
+      </div>
+      <a class="button secondary profile-edit" href="{{ url_for('account_profile') }}">Редактировать профиль</a>
     </section>
   {% elif page not in ['student', 'teacher', 'edit'] %}
     <h1>{{ title }}</h1>
   {% endif %}
   {% for message in get_flashed_messages() %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
   {% if page == 'login' %}
-    <form class="card fields" method="post">
+    <form class="fields" method="post">
       {{ csrf() }}
       <label>Логин <input name="username" autocomplete="username" required autofocus></label>
       <label>Пароль <input name="password" type="password" autocomplete="current-password" required></label>
@@ -103,7 +159,7 @@
     </form>
     <p class="auth-switch">Впервые здесь? <a href="{{ url_for('register') }}">Зарегистрироваться</a></p>
   {% elif page == 'register' %}
-    <form class="card fields" method="post">
+    <form class="fields" method="post">
       {{ csrf() }}
       <label>Логин <input name="username" value="{{ username }}" maxlength="80" autocomplete="username" required autofocus></label>
       <label>Пароль
@@ -122,6 +178,26 @@
   {% elif page == 'stale_form' %}
     <p class="card">Действие не выполнено. Откройте свежую страницу и повторите его.</p>
     <a class="button" href="{{ return_to }}">{{ return_label }}</a>
+  {% elif page == 'profile' %}
+    <form class="card fields profile-form" method="post" action="{{ url_for('account_profile') }}" enctype="multipart/form-data">
+      {{ csrf() }}
+      <div class="profile-photo">
+        {{ avatar(profile, display_name) }}
+        <div class="fields profile-photo-fields">
+          <label>Фото профиля
+            <input name="avatar" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="avatar-hint">
+            <small id="avatar-hint">JPG, PNG или WebP до 2 МБ. Фото видно только вам.</small>
+          </label>
+          {% if profile and profile.has_avatar %}
+            <label class="inline-field"><input type="checkbox" name="remove_avatar" value="1"> Удалить текущее фото</label>
+          {% endif %}
+        </div>
+      </div>
+      <label>Имя и фамилия <input name="full_name" value="{{ profile_fields.full_name }}" maxlength="100" autocomplete="name"></label>
+      <label>Учебное заведение <input name="institution" value="{{ profile_fields.institution }}" maxlength="120" autocomplete="organization"></label>
+      <label>О себе <textarea name="about" rows="4" maxlength="500">{{ profile_fields.about }}</textarea></label>
+      <button>Сохранить профиль</button>
+    </form>
   {% elif page == 'account' %}
     <section class="metrics" aria-label="Личная статистика">
       {% for label, value in summary.items() %}
@@ -192,42 +268,51 @@
       <h1>{{ title }}</h1>
       <a class="button" href="#new-test">Создать тест</a>
     </div>
-    <section class="registry" aria-label="Список тестов">
-      {% for published, heading in [(false, 'Черновики'), (true, 'Опубликованные')] %}
-        {% set items = tests | selectattr('published', 'equalto', published) | list %}
-        {% if items %}
-          <div class="section-bar">
-            <h2>{{ heading }}</h2>
-            <span class="section-count" aria-label="Количество тестов">{{ items | length }}</span>
-          </div>
-          <ul class="registry-list">
-            {% for test in items %}
-              <li class="registry-row">
-                <a class="registry-title" href="{{ url_for('edit_test', test_id=test.id) }}">{{ test.title }}</a>
-                <div class="actions">
-                  {% if published %}
-                    <a class="button secondary" href="{{ url_for('results', test_id=test.id) }}">Ведомость</a>
-                  {% else %}
-                    <a class="button secondary" href="{{ url_for('edit_test', test_id=test.id) }}">Редактировать</a>
-                  {% endif %}
-                </div>
-              </li>
-            {% endfor %}
-          </ul>
-        {% endif %}
-      {% endfor %}
-      {% if not tests %}
-        <div class="card empty-state">
-          <h2>Тестов пока нет</h2>
-          <p>Создайте тест и добавьте первый вопрос.</p>
-        </div>
-      {% endif %}
-    </section>
-    <form id="new-test" class="card fields workspace-form" method="post">
-      {{ csrf() }}
-      <label>Название нового теста <input name="title" maxlength="120" required></label>
-      <button>Создать черновик</button>
-    </form>
+    <div class="test-catalog">
+      {{ topic_filter(topics, selected_topic) }}
+      <div class="test-catalog-main">
+        <section id="test-results" aria-label="Список тестов" data-count="{{ tests | length }}">
+          {% for published, heading in [(false, 'Черновики'), (true, 'Опубликованные')] %}
+            {% set items = tests | selectattr('published', 'equalto', published) | list %}
+            {% if items %}
+              <div class="section-bar">
+                <h2>{{ heading }}</h2>
+                <span class="section-count" aria-label="Количество тестов">{{ items | length }}</span>
+              </div>
+              <ul class="registry-list">
+                {% for test in items %}
+                  <li class="registry-row">
+                    <div class="registry-test">
+                      <a class="registry-title" href="{{ url_for('edit_test', test_id=test.id) }}">{{ test.title }}</a>
+                      {% if test.topic %}<span class="pill topic-label">{{ test.topic }}</span>{% endif %}
+                    </div>
+                    <div class="actions">
+                      {% if published %}
+                        <a class="button secondary" href="{{ url_for('results', test_id=test.id) }}">Ведомость</a>
+                      {% else %}
+                        <a class="button secondary" href="{{ url_for('edit_test', test_id=test.id) }}">Редактировать</a>
+                      {% endif %}
+                    </div>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+          {% endfor %}
+          {% if not tests %}
+            <div class="card empty-state">
+              <h2>Тестов пока нет</h2>
+              <p>Создайте тест и добавьте первый вопрос.</p>
+            </div>
+          {% endif %}
+        </section>
+        <form id="new-test" class="card fields workspace-form" method="post">
+          {{ csrf() }}
+          <label>Название нового теста <input name="title" maxlength="120" required></label>
+          <label>Тема <input name="topic" maxlength="60" placeholder="Например, Программирование"></label>
+          <button>Создать черновик</button>
+        </form>
+      </div>
+    </div>
   {% elif page == 'groups' %}
     <form class="card fields" method="post">
       {{ csrf() }}
@@ -268,6 +353,12 @@
         {% endif %}
       </div>
     </div>
+    <form class="card topic-edit" method="post">
+      {{ csrf() }}
+      <label for="test-topic">Тема</label>
+      <input id="test-topic" name="topic" maxlength="60" value="{{ test.topic or '' }}" placeholder="Без темы">
+      <button class="secondary" name="action" value="topic">Сохранить тему</button>
+    </form>
     {% if test.published %}
       <div class="card test-info">
         <div><strong>Доступ</strong><p>{% for group in groups if group.id == test.group_id %}{{ group.name }}{% else %}Все студенты{% endfor %}</p></div>
@@ -360,19 +451,24 @@
         <a class="button secondary" href="{{ url_for('account') }}">Моя успеваемость</a>
       {% endif %}
     </div>
-    {% if tests %}
-      {% set pending = tests | rejectattr('attempt_id') | list %}
-      {% set open_tests = pending | rejectattr('closed') | list %}
-      {{ student_tests(open_tests | selectattr('started') | list, 'В процессе', 'in-progress') }}
-      {{ student_tests(open_tests | rejectattr('started') | list, 'Доступные', 'available') }}
-      {{ student_tests(tests | selectattr('attempt_id') | list, 'Пройденные', 'completed') }}
-      {{ student_tests(pending | selectattr('closed') | list, 'Срок прошёл', 'closed') }}
-    {% else %}
-      <div class="card empty-state">
-        <h2>Заданий пока нет</h2>
-        <p>Опубликованные для вас тесты появятся здесь.</p>
+    <div class="test-catalog">
+      {{ topic_filter(topics, selected_topic) }}
+      <div id="test-results" class="test-catalog-main" data-count="{{ tests | length }}">
+        {% if tests %}
+          {% set pending = tests | rejectattr('attempt_id') | list %}
+          {% set open_tests = pending | rejectattr('closed') | list %}
+          {{ student_tests(open_tests | selectattr('started') | list, 'В процессе', 'in-progress') }}
+          {{ student_tests(open_tests | rejectattr('started') | list, 'Доступные', 'available') }}
+          {{ student_tests(tests | selectattr('attempt_id') | list, 'Пройденные', 'completed') }}
+          {{ student_tests(pending | selectattr('closed') | list, 'Срок прошёл', 'closed') }}
+        {% else %}
+          <div class="card empty-state">
+            <h2>Заданий пока нет</h2>
+            <p>Опубликованные для вас тесты появятся здесь.</p>
+          </div>
+        {% endif %}
       </div>
-    {% endif %}
+    </div>
   {% elif page == 'start' %}
     <form class="card fields" method="post">
       {{ csrf() }}
@@ -455,5 +551,11 @@
     {% endif %}
   {% endif %}
 </main>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <a href="{{ url_for('index') }}">{{ product_name }}</a>
+    <span>Платформа онлайн-тестирования</span>
+  </div>
+</footer>
 </body>
 </html>
