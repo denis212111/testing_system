@@ -1,6 +1,7 @@
 import hmac
 import os
 import secrets
+from collections import Counter
 from functools import wraps
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -136,7 +137,6 @@ def csrf_token():
 
 
 app.jinja_env.globals["csrf_token"] = csrf_token
-app.jinja_env.globals["utc"] = timezone.utc
 app.jinja_env.globals["test_timezone"] = TEST_TIMEZONE
 
 
@@ -171,7 +171,10 @@ def check_session_and_csrf():
                 return_label = "Открыть форму заново"
             elif session.get("user_id"):
                 return_label = "К списку тестов"
-                if request.url_rule and "GET" in request.url_rule.methods:
+                if request.endpoint == "change_password":
+                    return_to = url_for("account_profile", _anchor="password")
+                    return_label = "К смене пароля"
+                elif request.url_rule and "GET" in request.url_rule.methods:
                     return_to = url_for(request.endpoint, **request.view_args)
                     return_label = "Открыть страницу заново"
             return render_template(
@@ -227,10 +230,13 @@ def auth_wait(*limits):
     return 0
 
 
-def too_many_attempts(wait):
+def too_many_attempts(wait, *, return_to=None, return_label="На главную"):
     minutes = ceil(wait / 60)
     return (
-        render_template("page.html", page="limited", title="Слишком много попыток", wait_minutes=minutes),
+        render_template(
+            "page.html", page="limited", title="Слишком много попыток", wait_minutes=minutes,
+            return_to=return_to, return_label=return_label,
+        ),
         429,
         {"Retry-After": str(wait)},
     )
@@ -431,6 +437,8 @@ def account():
     if user_id is None:
         return redirect(url_for("login"))
 
+    activity_days = []
+    activity_today = None
     with connect() as db:
         profile = load_profile(db, user_id)
         if role == "student":
@@ -451,6 +459,11 @@ def account():
                 "Правильных ответов": f"{correct} из {total}" if total else "—",
                 "Общий результат": f"{100 * correct / total:.1f}%".replace(".", ",") if total else "—",
             }
+            activity_today = datetime.now(TEST_TIMEZONE).date()
+            first_day = activity_today - timedelta(days=activity_today.weekday() + 21)
+            attempts_by_day = Counter(row["submitted_at"].astimezone(TEST_TIMEZONE).date() for row in activity)
+            days = (first_day + timedelta(days=offset) for offset in range(28))
+            activity_days = [(day, attempts_by_day[day]) for day in days]
         else:
             activity = db.execute(
                 """
@@ -469,7 +482,7 @@ def account():
             }
     return render_template(
         "page.html", page="account", title="Личный кабинет", activity=activity, summary=summary,
-        profile=profile,
+        profile=profile, activity_days=activity_days, activity_today=activity_today,
     )
 
 
@@ -523,19 +536,20 @@ def change_password():
     user_id = session.get("user_id")
     if user_id is None:
         return redirect(url_for("login"))
+    password_url = url_for("account_profile", _anchor="password")
     wait = auth_wait(("password_user", str(user_id), 8))
     if wait:
-        return too_many_attempts(wait)
+        return too_many_attempts(wait, return_to=password_url, return_label="К смене пароля")
 
     current = request.form.get("current_password", "")
     new = request.form.get("new_password", "")
     confirmation = request.form.get("confirm_password", "")
     if not 8 <= len(new) <= 128:
-        flash("Новый пароль должен содержать от 8 до 128 символов.")
+        flash("Новый пароль должен содержать от 8 до 128 символов.", "password")
     elif new != confirmation:
-        flash("Новый пароль и подтверждение не совпадают.")
+        flash("Новый пароль и подтверждение не совпадают.", "password")
     elif new == current:
-        flash("Введите пароль, отличный от текущего.")
+        flash("Введите пароль, отличный от текущего.", "password")
     else:
         with connect() as db:
             user = db.execute(
@@ -549,12 +563,12 @@ def change_password():
                     (generate_password_hash(new), user_id),
                 ).fetchone()
             else:
-                flash("Текущий пароль указан неверно.")
-                return redirect(url_for("account") + "#password")
+                flash("Текущий пароль указан неверно.", "password")
+                return redirect(password_url, code=303)
         session["session_version"] = updated["session_version"]
         session.pop("csrf", None)
-        flash("Пароль изменён. Остальные сеансы завершены.")
-    return redirect(url_for("account") + "#password")
+        flash("Пароль изменён. Остальные сеансы завершены.", "password")
+    return redirect(password_url, code=303)
 
 
 def filter_test_topics(tests):

@@ -162,7 +162,16 @@
   {% if page in ['account', 'profile'] %}
     {% set display_name = profile.full_name if profile and profile.full_name else session.username %}
   {% endif %}
-  {% if page == 'account' %}
+  {% if page == 'account' and session.role == 'student' %}
+    <section class="card student-profile">
+      {{ avatar(profile, display_name) }}
+      <div class="student-profile-name">
+        <h1>{{ display_name }}</h1>
+        <p>Студент{% if profile and profile.institution %} · {{ profile.institution }}{% endif %}</p>
+      </div>
+      <a class="button secondary profile-edit" href="{{ url_for('account_profile') }}">Редактировать профиль</a>
+    </section>
+  {% elif page == 'account' %}
     <section class="hero profile-hero">
       {{ avatar(profile, display_name) }}
       <div class="profile-heading">
@@ -175,7 +184,10 @@
   {% elif page not in ['student', 'teacher', 'edit', 'result'] %}
     <h1>{{ title }}</h1>
   {% endif %}
-  {% for message in get_flashed_messages() %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
+  {% set messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages if page != 'profile' or category != 'password' %}
+    <p class="notice" role="status">{{ message }}</p>
+  {% endfor %}
   {% if page == 'login' %}
     <form class="fields" method="post">
       {{ csrf() }}
@@ -200,13 +212,14 @@
     <p class="auth-switch">Уже есть аккаунт? <a href="{{ url_for('login') }}">Войти</a></p>
   {% elif page == 'limited' %}
     <p class="card">Повторите попытку через {{ wait_minutes }} мин.</p>
-    <a class="button secondary" href="{{ url_for('index') }}">На главную</a>
+    <a class="button secondary" href="{{ return_to or url_for('index') }}">{{ return_label }}</a>
   {% elif page == 'stale_form' %}
     <p class="card">Действие не выполнено. Откройте свежую страницу и повторите его.</p>
     <a class="button" href="{{ return_to }}">{{ return_label }}</a>
   {% elif page == 'profile' %}
     <form class="card fields profile-form" method="post" action="{{ url_for('account_profile') }}" enctype="multipart/form-data">
       {{ csrf() }}
+      <h2>Личные данные</h2>
       <div class="profile-photo">
         {{ avatar(profile, display_name) }}
         <div class="fields profile-photo-fields">
@@ -224,71 +237,117 @@
       <label>О себе <textarea name="about" rows="4" maxlength="500">{{ profile_fields.about }}</textarea></label>
       <button>Сохранить профиль</button>
     </form>
+    <section class="card profile-form profile-password" id="password" aria-labelledby="password-title">
+      <h2 id="password-title">Смена пароля</h2>
+      {% for category, message in messages if category == 'password' %}
+        <p class="notice" role="status">{{ message }}</p>
+      {% endfor %}
+      <form class="fields" method="post" action="{{ url_for('change_password') }}">
+        {{ csrf() }}
+        <label>Текущий пароль <input name="current_password" type="password" autocomplete="current-password" required></label>
+        <label>Новый пароль <input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+        <label>Повторите новый пароль <input name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+        <button>Изменить пароль</button>
+      </form>
+    </section>
+  {% elif page == 'account' and session.role == 'student' %}
+    <div class="student-account-grid">
+      <section class="card activity-calendar" id="activity" aria-labelledby="activity-title">
+        <div class="row activity-heading">
+          <h2 id="activity-title">Учебная активность</h2>
+          <span>{{ activity_days[0][0].strftime('%d.%m') }}–{{ activity_today.strftime('%d.%m') }}</span>
+        </div>
+        <table aria-labelledby="activity-title">
+          <thead>
+            <tr>
+              {% for weekday in ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] %}
+                <th scope="col">{{ weekday }}</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for week in activity_days | batch(7) %}
+              <tr>
+                {% for date, count in week %}
+                  <td>
+                    {% if date <= activity_today %}
+                      <time datetime="{{ date.isoformat() }}" class="activity-day{% if count %} activity-day-complete{% endif %}"{% if date == activity_today %} aria-current="date"{% endif %} title="{{ date.strftime('%d.%m.%Y') }} · Завершено тестов: {{ count }}">
+                        <span aria-hidden="true">{{ date.day }}</span>
+                        <span class="visually-hidden">{{ date.strftime('%d.%m.%Y') }} · Завершено тестов: {{ count }}</span>
+                      </time>
+                    {% else %}
+                      <span class="activity-day activity-day-future" aria-hidden="true">{{ date.day }}</span>
+                    {% endif %}
+                  </td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <p class="activity-legend">Отмечены дни, в которые вы завершили тест.</p>
+      </section>
+      <div class="profile-aside">
+        <section class="card profile-summary" aria-labelledby="summary-title">
+          <h2 id="summary-title">Успеваемость</h2>
+          <dl>
+            {% for label, value in summary.items() %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+          </dl>
+        </section>
+        {% if profile and profile.about %}
+          <section class="card profile-about">
+            <h2>О себе</h2>
+            <p>{{ profile.about }}</p>
+          </section>
+        {% endif %}
+      </div>
+      <section class="card profile-history" id="history" aria-labelledby="history-title">
+        <div class="row">
+          <h2 id="history-title">История тестов</h2>
+          <a href="{{ url_for('student') }}">К тестам</a>
+        </div>
+        {% for item in activity %}
+          {% set percent = (100 * item.score / item.total) | round(1) %}
+          <article class="profile-attempt">
+            <div class="row">
+              <div>
+                <h3>{{ item.title }}</h3>
+                <p><time datetime="{{ item.submitted_at.isoformat() }}">{{ local_date(item.submitted_at) }}</time> · {{ item.score }} из {{ item.total }}</p>
+              </div>
+              <a class="button secondary" href="{{ url_for('result', attempt_id=item.id) }}" aria-label="Разбор — {{ item.title }}">Разбор</a>
+            </div>
+            <div class="profile-attempt-score">
+              {{ meter(percent, 100, 'Результат: ' ~ item.title) }}
+              <strong>{{ percent | string | replace('.0', '') | replace('.', ',') }}%</strong>
+            </div>
+          </article>
+        {% else %}
+          <p class="profile-history-empty">Здесь появятся результаты пройденных тестов.</p>
+        {% endfor %}
+      </section>
+    </div>
   {% elif page == 'account' %}
     <section class="metrics" aria-label="Личная статистика">
       {% for label, value in summary.items() %}
         <article class="card metric"><h2>{{ label }}</h2><strong>{{ value }}</strong></article>
       {% endfor %}
     </section>
-    {% if session.role == 'student' and activity %}
-      <section aria-labelledby="chart-title">
-        <h2 class="section-title" id="chart-title">Результаты по тестам</h2>
-        <div class="card chart">
-          {% for item in activity | reverse %}
-            {% set percent = (100 * item.score / item.total) | round(1) %}
-            <div class="chart-row">
-              <span>{{ item.title }}</span>
-              {{ meter(percent, 100, 'Результат: ' ~ item.title) }}
-              <strong>{{ percent | string | replace('.0', '') | replace('.', ',') }}%</strong>
-            </div>
-          {% endfor %}
-          <div class="chart-scale" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
-        </div>
-      </section>
-    {% endif %}
-    <div class="account-grid">
-      <section>
-        {% if session.role == 'student' %}
-          <h2 class="section-title">История тестов</h2>
-          {% for item in activity %}
-            <article class="card row">
-              <div>
-                <h3>{{ item.title }}</h3>
-                <p>{{ item.score }} из {{ item.total }} · {{ item.submitted_at.astimezone(utc).strftime('%d.%m.%Y %H:%M') }} UTC</p>
-              </div>
-              <a class="button secondary" href="{{ url_for('result', attempt_id=item.id) }}">Разбор</a>
-            </article>
-          {% else %}<p class="card">У вас пока нет пройденных тестов.</p>{% endfor %}
-          <a class="button" href="{{ url_for('student') }}">К доступным тестам</a>
-        {% else %}
-          <h2 class="section-title">Мои тесты</h2>
-          {% for item in activity %}
-            <article class="card row">
-              <div>
-                <h3>{{ item.title }}</h3>
-                <p>{{ 'Попыток: ' ~ item.attempt_count if item.published else 'Черновик' }}</p>
-              </div>
-              {% if item.published %}
-                <a class="button secondary" href="{{ url_for('results', test_id=item.id) }}">Ведомость</a>
-              {% else %}
-                <a class="button secondary" href="{{ url_for('edit_test', test_id=item.id) }}">Редактировать</a>
-              {% endif %}
-            </article>
-          {% else %}<p class="card">Вы ещё не создали тесты.</p>{% endfor %}
-          <a class="button" href="{{ url_for('teacher') }}">Управление тестами</a>
-        {% endif %}
-      </section>
-      <section id="password">
-        <h2 class="section-title">Смена пароля</h2>
-        <form class="card fields" method="post" action="{{ url_for('change_password') }}">
-          {{ csrf() }}
-          <label>Текущий пароль <input name="current_password" type="password" autocomplete="current-password" required></label>
-          <label>Новый пароль <input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
-          <label>Повторите новый пароль <input name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
-          <button>Изменить пароль</button>
-        </form>
-      </section>
-    </div>
+    <section class="account-tests">
+      <h2 class="section-title">Мои тесты</h2>
+      {% for item in activity %}
+        <article class="card row">
+          <div>
+            <h3>{{ item.title }}</h3>
+            <p>{{ 'Попыток: ' ~ item.attempt_count if item.published else 'Черновик' }}</p>
+          </div>
+          {% if item.published %}
+            <a class="button secondary" href="{{ url_for('results', test_id=item.id) }}">Ведомость</a>
+          {% else %}
+            <a class="button secondary" href="{{ url_for('edit_test', test_id=item.id) }}">Редактировать</a>
+          {% endif %}
+        </article>
+      {% else %}<p class="card">Вы ещё не создали тесты.</p>{% endfor %}
+      <a class="button" href="{{ url_for('teacher') }}">Управление тестами</a>
+    </section>
   {% elif page == 'teacher' %}
     <div class="workspace-heading">
       <h1>{{ title }}</h1>
