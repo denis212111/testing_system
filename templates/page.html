@@ -14,8 +14,11 @@
     <script defer src="{{ url_for('static', filename='topic-filter.js') }}"></script>
   {% endif %}
 </head>
-<body{% if auth_page %} class="auth-page"{% elif teacher_workspace %} class="teacher-workspace"{% elif page == 'student' %} class="workspace-page"{% endif %}>
+<body{% if auth_page %} class="auth-page"{% elif teacher_workspace %} class="teacher-workspace"{% elif page == 'student' %} class="workspace-page"{% elif page == 'result' %} class="result-page"{% endif %}>
 {% macro csrf() %}<input type="hidden" name="csrf" value="{{ csrf_token() }}">{% endmacro %}
+{% macro campus_image() %}
+  <img class="campus-image" src="{{ url_for('static', filename='campus-notebook.webp') }}" width="1040" height="693" alt="">
+{% endmacro %}
 {% macro main_navigation(placement) %}
   <nav class="{{ placement }}" aria-label="Основное меню">
     <a class="account-link" href="{{ url_for('index') }}"{% if page in ['student', 'teacher', 'edit', 'results', 'start', 'take', 'result'] %} aria-current="{{ 'page' if page in ['student', 'teacher'] else 'true' }}"{% endif %}>Мои тесты</a>
@@ -135,7 +138,13 @@
     </div>
   </div>
 </header>
-{% if teacher_workspace %}
+{% if auth_page %}
+<div class="auth-layout">
+  <div class="auth-illustration">
+    {{ campus_image() }}
+    <p>Тесты для учебных групп</p>
+  </div>
+{% elif teacher_workspace %}
 <div class="teacher-layout">
   <aside class="teacher-sidebar">
     {{ main_navigation('teacher-nav') }}
@@ -160,7 +169,7 @@
       </div>
       <a class="button secondary profile-edit" href="{{ url_for('account_profile') }}">Редактировать профиль</a>
     </section>
-  {% elif page not in ['student', 'teacher', 'edit'] %}
+  {% elif page not in ['student', 'teacher', 'edit', 'result'] %}
     <h1>{{ title }}</h1>
   {% endif %}
   {% for message in get_flashed_messages() %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
@@ -286,7 +295,7 @@
     <section id="test-results" aria-label="Список тестов" data-count="{{ tests | length }}">
       {% for published, heading, section_id in [(false, 'Черновики', 'draft-tests'), (true, 'Опубликованные', 'published-tests')] %}
         {% set items = tests | selectattr('published', 'equalto', published) | list %}
-        <section class="card test-table {{ 'published-tests' if published else 'draft-tests' }}" aria-labelledby="{{ section_id }}">
+        <section class="card test-table{% if published %} published-tests{% endif %}" aria-labelledby="{{ section_id }}">
           <div class="test-table-heading">
             <h2 id="{{ section_id }}">{{ heading }}</h2>
             <span class="section-count">{{ items | length }}</span>
@@ -463,12 +472,19 @@
       {% endif %}
     {% endif %}
   {% elif page == 'student' %}
-    <div class="workspace-heading">
-      <h1>{{ title }}</h1>
-      {% if completed_count %}
-        <a class="button secondary" href="{{ url_for('account') }}">Моя успеваемость</a>
-      {% endif %}
-    </div>
+    <section class="campus-banner" aria-labelledby="student-tests-title">
+      <div class="campus-banner-copy">
+        <h1 id="student-tests-title">{{ title }}</h1>
+        <dl class="campus-counts">
+          <div><dt>Открыто</dt><dd>{{ available }}</dd></div>
+          <div><dt>Пройдено</dt><dd>{{ completed_count }}</dd></div>
+        </dl>
+        {% if completed_count %}
+          <a class="campus-results-link" href="{{ url_for('account') }}">Моя успеваемость <span aria-hidden="true">→</span></a>
+        {% endif %}
+      </div>
+      {{ campus_image() }}
+    </section>
     <div class="test-catalog">
       {{ topic_filter(topics, selected_topic) }}
       <div id="test-results" class="test-catalog-main" data-count="{{ tests | length }}">
@@ -518,15 +534,22 @@
     </form>
     <script defer src="{{ url_for('static', filename='test.js') }}"></script>
   {% elif page == 'result' %}
-    <section class="hero">
-      <h2>Результат теста</h2>
-      <p class="score">{{ accuracy | string | replace('.', ',') }}%</p>
-      <p>{{ attempt.score }} из {{ attempt.total }} правильных ответов</p>
+    <section class="result-record" aria-labelledby="result-title">
+      <div class="result-record-copy">
+        <p class="result-record-label">Результат теста</p>
+        <h1 id="result-title">{{ title }}</h1>
+        <p>{{ attempt.score }} из {{ attempt.total }} правильных ответов</p>
+        <p class="result-date"><time datetime="{{ attempt.submitted_at.isoformat() }}">{{ local_date(attempt.submitted_at) }}</time> · {{ test_timezone.key }}</p>
+      </div>
+      <div class="result-mark">
+        <strong>{{ accuracy | string | replace('.', ',') }}%</strong>
+        <span>Точность</span>
+      </div>
     </section>
     {% if review %}
       <h2 class="section-title">Разбор ответов</h2>
       {% for answer in review %}
-        <article class="card review">
+        <article class="card review result-review">
           {% if answer.is_correct %}
             <span class="pill success">Верно</span>
           {% elif answer.selected_label is none %}
@@ -569,7 +592,7 @@
     {% endif %}
   {% endif %}
 </main>
-{% if teacher_workspace %}
+{% if auth_page or teacher_workspace %}
 </div>
 {% endif %}
 <footer class="site-footer">
