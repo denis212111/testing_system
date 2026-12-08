@@ -719,12 +719,59 @@ def edit_test(test_id):
     )
 
 
+@app.get("/teacher/reports")
+@role_required("teacher")
+def reports():
+    teacher_id = session["user_id"]
+    group_filter = request.args.get("group", "")
+    with connect() as db:
+        groups = db.execute(
+            "SELECT id, name FROM study_groups WHERE teacher_id = %s ORDER BY name",
+            (teacher_id,),
+        ).fetchall()
+        group_id = None
+        if group_filter not in ("", "ungrouped"):
+            group_id = next((group["id"] for group in groups if str(group["id"]) == group_filter), None)
+            if group_id is None:
+                abort(404)
+
+        tests = db.execute(
+            """
+            SELECT t.id, t.title, t.topic, g.name AS group_name
+            FROM tests t
+            LEFT JOIN study_groups g ON g.id = t.group_id AND g.teacher_id = t.teacher_id
+            WHERE t.teacher_id = %s AND t.published
+              AND (%s OR t.group_id IS NOT DISTINCT FROM %s)
+            ORDER BY t.id DESC
+            """, (teacher_id, not group_filter, group_id),
+        ).fetchall()
+        test_ids = [test["id"] for test in tests]
+        stats = {}
+        if test_ids:
+            finish_expired_runs(db, test_ids=test_ids)
+            stats = {
+                row["test_id"]: row for row in db.execute(
+                    """
+                    SELECT test_id, COUNT(*) AS submitted,
+                           ROUND(AVG(100.0 * score / total), 1) AS average_result
+                    FROM attempts
+                    WHERE test_id = ANY(%s)
+                    GROUP BY test_id
+                    """, (test_ids,),
+                )
+            }
+    return render_template(
+        "page.html", page="reports", title="Ведомости",
+        tests=tests, groups=groups, group_filter=group_filter, stats=stats,
+    )
+
+
 @app.get("/teacher/tests/<int:test_id>/results")
 @role_required("teacher")
 def results(test_id):
     with connect() as db:
         test = owned_test(db, test_id)
-        finish_expired_runs(db, test_id=test_id)
+        finish_expired_runs(db, test_ids=[test_id])
         attempts = db.execute(
             "SELECT a.*, u.username FROM attempts a JOIN users u ON a.student_id = u.id "
             "WHERE a.test_id = %s ORDER BY a.submitted_at DESC", (test_id,)
@@ -830,16 +877,16 @@ def find_attempt(db, student_id, test_id):
     ).fetchone()
 
 
-def finish_expired_runs(db, *, student_id=None, test_id=None):
+def finish_expired_runs(db, *, student_id=None, test_ids=None):
     expired = db.execute(
         """
         SELECT * FROM test_runs
         WHERE expires_at <= CURRENT_TIMESTAMP
-          AND student_id = COALESCE(%s::integer, student_id)
-          AND test_id = COALESCE(%s::integer, test_id)
+          AND student_id = COALESCE(%(student_id)s::integer, student_id)
+          AND (%(test_ids)s::integer[] IS NULL OR test_id = ANY(%(test_ids)s::integer[]))
         ORDER BY student_id, test_id
         FOR UPDATE
-        """, (student_id, test_id),
+        """, {"student_id": student_id, "test_ids": test_ids},
     ).fetchall()
     questions_by_test = {}
     for run in expired:
@@ -967,5 +1014,5 @@ def result(attempt_id):
 
 
 if __name__ == "__main__":
-    app.config["TEMPLATES_AUTO_RELOAD"] = True
+    app.jinja_env.auto_reload = True
     app.run(port=5001)

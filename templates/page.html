@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru">
 {% set auth_page = page in ['login', 'register'] %}
-{% set teacher_workspace = session.user_id and session.role == 'teacher' and not auth_page %}
+{% set workspace = session.user_id and not auth_page %}
 {% set product_name = 'Зачёт' %}
 <head>
   <meta charset="utf-8">
@@ -14,16 +14,17 @@
     <script defer src="{{ url_for('static', filename='topic-filter.js') }}"></script>
   {% endif %}
 </head>
-<body{% if auth_page %} class="auth-page"{% elif teacher_workspace %} class="teacher-workspace"{% elif page == 'student' %} class="workspace-page"{% elif page == 'result' %} class="result-page"{% endif %}>
+<body{% if auth_page %} class="auth-page"{% elif workspace %} class="signed-in-workspace {{ session.role }}-workspace{% if page == 'student' %} workspace-page{% elif page == 'result' %} result-page{% endif %}"{% endif %}>
 {% macro csrf() %}<input type="hidden" name="csrf" value="{{ csrf_token() }}">{% endmacro %}
 {% macro campus_image() %}
   <img class="campus-image" src="{{ url_for('static', filename='campus-notebook.webp') }}" width="1040" height="693" alt="">
 {% endmacro %}
 {% macro main_navigation(placement) %}
   <nav class="{{ placement }}" aria-label="Основное меню">
-    <a class="account-link" href="{{ url_for('index') }}"{% if page in ['student', 'teacher', 'edit', 'results', 'start', 'take', 'result'] %} aria-current="{{ 'page' if page in ['student', 'teacher'] else 'true' }}"{% endif %}>Мои тесты</a>
+    <a class="account-link" href="{{ url_for('index') }}"{% if page in ['student', 'teacher', 'edit', 'start', 'take', 'result'] %} aria-current="{{ 'page' if page in ['student', 'teacher'] else 'true' }}"{% endif %}>Мои тесты</a>
     {% if session.role == 'teacher' %}
       <a class="account-link" href="{{ url_for('groups') }}"{% if page == 'groups' %} aria-current="page"{% endif %}>Группы</a>
+      <a class="account-link" href="{{ url_for('reports') }}"{% if page in ['reports', 'results'] %} aria-current="{{ 'page' if page == 'reports' else 'true' }}"{% endif %}>Ведомости</a>
     {% endif %}
     <a class="account-link" href="{{ url_for('account') }}"{% if page in ['account', 'profile'] %} aria-current="{{ 'page' if page == 'account' else 'true' }}"{% endif %}>Личный кабинет</a>
   </nav>
@@ -121,7 +122,7 @@
       <span class="brand-mark" aria-hidden="true"></span>
       <span>{{ product_name }}</span>
     </a>
-    {% if session.user_id and not teacher_workspace %}
+    {% if session.user_id and not workspace %}
       {{ main_navigation('header-nav') }}
     {% endif %}
     <div class="header-actions">
@@ -144,15 +145,17 @@
     {{ campus_image() }}
     <p>Тесты для учебных групп</p>
   </div>
-{% elif teacher_workspace %}
-<div class="teacher-layout">
-  <aside class="teacher-sidebar">
-    {{ main_navigation('teacher-nav') }}
+{% elif workspace %}
+<div class="workspace-layout">
+  <aside class="workspace-sidebar">
+    {{ main_navigation('workspace-nav') }}
   </aside>
 {% endif %}
 <main{% if auth_page %} class="auth-panel"{% elif page == 'limited' %} class="login"{% elif page == 'profile' %} class="profile-page"{% endif %}>
-  {% if page in ['edit', 'results', 'start', 'take', 'result'] %}
+  {% if page in ['edit', 'start', 'take', 'result'] %}
     <a class="back" href="{{ url_for('index') }}">← К списку тестов</a>
+  {% elif page == 'results' %}
+    <a class="back" href="{{ url_for('reports', group=request.args.get('group') or none) }}">← К ведомостям</a>
   {% elif page == 'profile' %}
     <a class="back" href="{{ url_for('account') }}">← В личный кабинет</a>
   {% endif %}
@@ -485,23 +488,21 @@
       </div>
       {{ campus_image() }}
     </section>
-    <div class="test-catalog">
-      {{ topic_filter(topics, selected_topic) }}
-      <div id="test-results" class="test-catalog-main" data-count="{{ tests | length }}">
-        {% if tests %}
-          {% set pending = tests | rejectattr('attempt_id') | list %}
-          {% set open_tests = pending | rejectattr('closed') | list %}
-          {{ student_tests(open_tests | selectattr('started') | list, 'В процессе', 'in-progress') }}
-          {{ student_tests(open_tests | rejectattr('started') | list, 'Доступные', 'available') }}
-          {{ student_tests(tests | selectattr('attempt_id') | list, 'Пройденные', 'completed') }}
-          {{ student_tests(pending | selectattr('closed') | list, 'Срок прошёл', 'closed') }}
-        {% else %}
-          <div class="card empty-state">
-            <h2>Заданий пока нет</h2>
-            <p>Опубликованные для вас тесты появятся здесь.</p>
-          </div>
-        {% endif %}
-      </div>
+    {{ topic_filter(topics, selected_topic) }}
+    <div id="test-results" data-count="{{ tests | length }}">
+      {% if tests %}
+        {% set pending = tests | rejectattr('attempt_id') | list %}
+        {% set open_tests = pending | rejectattr('closed') | list %}
+        {{ student_tests(open_tests | selectattr('started') | list, 'В процессе', 'in-progress') }}
+        {{ student_tests(open_tests | rejectattr('started') | list, 'Доступные', 'available') }}
+        {{ student_tests(tests | selectattr('attempt_id') | list, 'Пройденные', 'completed') }}
+        {{ student_tests(pending | selectattr('closed') | list, 'Срок прошёл', 'closed') }}
+      {% else %}
+        <div class="card empty-state">
+          <h2>Заданий пока нет</h2>
+          <p>Опубликованные для вас тесты появятся здесь.</p>
+        </div>
+      {% endif %}
     </div>
   {% elif page == 'start' %}
     <form class="card fields" method="post">
@@ -563,6 +564,61 @@
         </article>
       {% endfor %}
     {% endif %}
+  {% elif page == 'reports' %}
+    <form class="card reports-filter" method="get" action="{{ url_for('reports') }}">
+      <div>
+        <label for="report-group">Учебная группа</label>
+        <select id="report-group" name="group">
+          <option value="">Все тесты</option>
+          {% for group in groups %}
+            <option value="{{ group.id }}"{% if group_filter == group.id | string %} selected{% endif %}>{{ group.name }}</option>
+          {% endfor %}
+          <option value="ungrouped"{% if group_filter == 'ungrouped' %} selected{% endif %}>Без группы</option>
+        </select>
+      </div>
+      <button type="submit">Показать</button>
+    </form>
+    {% if tests %}
+      <div class="card test-table reports-table">
+        <table role="table" aria-label="Ведомости опубликованных тестов">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">Тест</th>
+              <th role="columnheader" scope="col">Завершили</th>
+              <th role="columnheader" scope="col">Средний результат</th>
+              <th role="columnheader" scope="col">Действия</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            {% for test in tests %}
+              {% set result = stats.get(test.id) %}
+              <tr role="row">
+                <th role="rowheader" scope="row">
+                  {{ test.title }}
+                  <small class="test-table-topic">{{ test.group_name or 'Без группы' }}{% if test.topic %} · {{ test.topic }}{% endif %}</small>
+                </th>
+                <td role="cell">
+                  <span class="report-mobile-label" aria-hidden="true">Завершили</span>
+                  {{ result.submitted if result else 0 }}
+                </td>
+                <td role="cell">
+                  <span class="report-mobile-label" aria-hidden="true">Средний результат</span>
+                  {{ (result.average_result | string | replace('.0', '') | replace('.', ',') ~ '%') if result else '—' }}
+                </td>
+                <td role="cell">
+                  <div class="reports-actions">
+                    <a class="button secondary" href="{{ url_for('results', test_id=test.id, group=group_filter or none) }}" aria-label="Открыть ведомость — {{ test.title }}">Открыть</a>
+                    <a class="button secondary" href="{{ url_for('results', test_id=test.id, format='xlsx') }}" aria-label="Скачать Excel — {{ test.title }}">Excel</a>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="card empty-state">{{ 'Нет опубликованных тестов по этому фильтру.' if group_filter else 'Опубликованные тесты появятся здесь.' }}</p>
+    {% endif %}
   {% elif page == 'results' %}
     <div class="row results-header">
       <h2>Ведомость результатов</h2>
@@ -592,7 +648,7 @@
     {% endif %}
   {% endif %}
 </main>
-{% if auth_page or teacher_workspace %}
+{% if auth_page or workspace %}
 </div>
 {% endif %}
 <footer class="site-footer">
