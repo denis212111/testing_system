@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Зачёт</title>
+    <link rel="stylesheet" href="static/style.css" />
+    <script src="static/theme.js"></script>
+
+    <script defer src="static/vendor/fflate.js"></script>
+    <script defer src="static/demo.js"></script>
+    <script defer src="static/spreadsheet.js"></script>
+    <script defer src="static/views.js"></script>
+    <script defer src="static/app.js"></script>
+    <script defer src="static/meters.js"></script>
+    <script defer src="static/test.js"></script>
+  </head>
+  <body class="auth-page">
+    <noscript>Включите JavaScript для работы с тестами.</noscript>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href="?page=index">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>Зачёт</span>
+        </a>
+
+        <div class="header-actions">
+          <button
+            class="theme-toggle"
+            type="button"
+            aria-label="Тёмная тема"
+            aria-pressed="false"
+            title="Тёмная тема"
+            hidden
+          >
+            <span class="theme-moon" aria-hidden="true">☾</span>
+            <span class="theme-sun" aria-hidden="true">☀</span>
+          </button>
+
+          <form id="logout" hidden method="post" action="?page=logout">
+            <button class="logout-button">
+              <span class="logout-icon" aria-hidden="true"></span>Выйти
+            </button>
+          </form>
+        </div>
+      </div>
+    </header>
+    <div class="auth-layout">
+      <div class="auth-illustration">
+        <img
+          class="campus-image"
+          src="static/campus-notebook.webp"
+          width="1040"
+          height="693"
+          alt=""
+        />
+
+        <p>Тесты для учебных групп</p>
+      </div>
+      <main class="auth-panel">
+        <h1>Вход</h1>
+        <form class="fields" method="post">
+          <label
+            >Логин
+            <input name="username" autocomplete="username" required autofocus
+          /></label>
+          <label
+            >Пароль
+            <input
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+          /></label>
+          <button>Войти</button>
+        </form>
+        <p class="auth-switch">
+          Впервые здесь? <a href="?page=register">Зарегистрироваться</a>
+        </p>
+      </main>
+    </div>
+    <template id="register"
+      ><h1>Регистрация</h1>
+      <form class="fields" method="post">
+        <label
+          >Логин
+          <input
+            name="username"
+            maxlength="80"
+            autocomplete="username"
+            required
+            autofocus
+        /></label>
+        <label
+          >Пароль
+          <input
+            name="password"
+            type="password"
+            minlength="8"
+            maxlength="128"
+            autocomplete="new-password"
+            aria-describedby="password-hint"
+            required
+          />
+          <small id="password-hint">От 8 до 128 символов</small>
+        </label>
+        <label
+          >Повторите пароль
+          <input
+            name="confirm_password"
+            type="password"
+            minlength="8"
+            maxlength="128"
+            autocomplete="new-password"
+            required
+          />
+        </label>
+        <button>Создать аккаунт</button>
+      </form>
+      <p class="auth-switch">
+        Уже есть аккаунт? <a href="?page=login">Войти</a>
+      </p>
+    </template>
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <a href="?page=index">Зачёт</a>
+        <span>Платформа онлайн-тестирования</span>
+      </div>
+    </footer>
+  </body>
+</html>
