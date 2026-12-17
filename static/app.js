@@ -1,45 +1,20 @@
 "use strict";
-const key = "zachet.local.v1";
-const uid = () => crypto.randomUUID();
 const formatDate = (value) =>
   new Date(value).toLocaleString("ru", {
     dateStyle: "short",
     timeStyle: "short",
   });
 const percent = (a) => Math.round((1000 * a.score) / a.total) / 10;
-const question = ([prompt, labels, correct]) => ({
-  id: uid(),
-  prompt,
-  options: labels.map((label, i) => ({
-    id: uid(),
-    label,
-    correct: i === correct,
-  })),
-});
-function initialData() {
-  return {
-    users: ["teacher", "student"].map((role) => ({
-      id: role,
-      username: role,
-      role,
-    })),
-    groups: [],
-    runs: [],
-    tests: demo.map(([title, topic, questions]) => ({
-      id: uid(),
-      title,
-      topic,
-      published: true,
-      questions: questions.map(question),
-    })),
-  };
+
+const stateNode = document.querySelector("#state");
+if (!stateNode) {
+  document.querySelector("main").textContent =
+    "Запустите npm start и откройте http://127.0.0.1:5001";
+  throw Error("Требуется сервер");
 }
-const db = JSON.parse(localStorage.getItem(key)) || initialData();
-function save() {
-  localStorage.setItem(key, JSON.stringify(db));
-}
-save();
-const user = db.users.find((u) => u.id === sessionStorage.zachetUser);
+const db = JSON.parse(stateNode.textContent);
+stateNode.remove();
+const user = db.users.find((u) => u.id === db.userId);
 const teacher = user?.role === "teacher";
 const params = new URLSearchParams(location.search);
 const group_filter = params.get("group") || "";
@@ -65,19 +40,6 @@ function url_for(route, opts = {}) {
 function go(route, opts) {
   location.assign(url_for(route, opts));
 }
-function finish(a) {
-  const t = find(db.tests, a.test);
-  a.submitted_at = new Date(
-    Math.min(Date.now(), a.end || Infinity),
-  ).toISOString();
-  a.total = t.questions.length;
-  a.score = t.questions.filter((q) =>
-    q.options.some((o) => o.correct && a.answers[q.id] === o.id),
-  ).length;
-  save();
-}
-for (const a of db.runs)
-  if (!a.submitted_at && a.end && a.end <= Date.now()) finish(a);
 const attemptsFor = (t) =>
   db.runs.filter((a) => a.test === t.id && a.submitted_at);
 const attempt = db.runs.find(
@@ -204,7 +166,7 @@ function context() {
       }))
     : [];
   const questions = test?.questions || [];
-  const question_stats = questions.map((q) => {
+  const question_stats = (teacher ? questions : []).map((q) => {
     const correct = attempts.filter(
       (a) => a.answers[q.id] === q.options.find((o) => o.correct).id,
     ).length;
@@ -293,9 +255,6 @@ document.title = title + " · Зачёт";
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();
 });
-window.addEventListener("storage", (e) => {
-  if (e.key === key) location.reload();
-});
 document.addEventListener("click", (e) => {
   const link = e.target.closest("a");
   if (!link || !teacher) return;
@@ -307,34 +266,17 @@ document.addEventListener("click", (e) => {
   }
 });
 
-async function digest(password, salt) {
-  const bytes = new TextEncoder();
-  const material = await crypto.subtle.importKey(
-    "raw",
-    bytes.encode(password),
-    "PBKDF2",
-    false,
-    ["deriveBits"],
-  );
-  const bits = await crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      salt: bytes.encode(salt),
-      iterations: 200000,
-      hash: "SHA-256",
-    },
-    material,
-    256,
-  );
-  return btoa(String.fromCharCode(...new Uint8Array(bits)));
+async function api(action, body) {
+  const response = await fetch("/api/" + action, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || "Ошибка сохранения");
+  return result;
 }
-async function matches(u, password) {
-  if (!u) return false;
-  if (u.hash) return u.hash === (await digest(password, u.id));
-  return (
-    password === (u.role === "teacher" ? "Teacher-demo1" : "Student-demo1")
-  );
-}
+let pending = Promise.resolve();
 function check(ok, message) {
   if (!ok) throw Error(message);
 }
@@ -343,33 +285,18 @@ async function submitForm(form, action) {
   const f = Object.fromEntries(fields);
   const target = new URL(form.action).searchParams;
   const endpoint = target.get("page");
+
   if (endpoint === "logout") {
-    sessionStorage.removeItem("zachetUser");
+    await api("logout", {});
     return go("login");
   }
   if (!user) {
-    const username = f.username.trim();
-    let account = db.users.find(
-      (u) => u.username.toLowerCase() === username.toLowerCase(),
-    );
-    if (page === "register") {
-      check(username && !account, "Укажите свободный логин");
-      check(f.password === f.confirm_password, "Пароли не совпадают");
-      account = { id: uid(), username, role: "student" };
-      account.hash = await digest(f.password, account.id);
-      db.users.push(account);
-      save();
-    } else
-      check(await matches(account, f.password), "Неверный логин или пароль");
-    sessionStorage.zachetUser = account.id;
+    await api(page, f);
     return go("index");
   }
+  if (page === "reports") return go("reports", { group: f.group });
   if (page === "profile") {
-    if (endpoint === "change_password") {
-      check(await matches(user, f.current_password), "Неверный текущий пароль");
-      check(f.new_password === f.confirm_password, "Пароли не совпадают");
-      user.hash = await digest(f.new_password, user.id);
-    } else {
+    if (endpoint === "account_profile") {
       let avatar = f.remove_avatar ? "" : user.avatar;
       if (f.avatar?.size) {
         check(
@@ -396,103 +323,25 @@ async function submitForm(form, action) {
           );
         avatar = canvas.toDataURL("image/jpeg");
       }
-      Object.assign(user, {
-        avatar,
-        full_name: f.full_name.trim(),
-        institution: f.institution,
-        about: f.about,
-      });
+
+      f.avatar = avatar;
     }
-    save();
+    await api(endpoint, f);
     return go("account");
   }
-  if (page === "groups") {
-    if (action === "create") {
-      const name = f.name.trim();
-      check(
-        name && !db.groups.some((g) => g.name === name),
-        "Укажите уникальное название",
-      );
-      db.groups.push({ name, id: uid(), members: [] });
-    } else find(db.groups, f.group_id).members = fields.getAll("student_id");
-  } else if (page === "reports") return go("reports", { group: f.group });
-  else if (page === "teacher") {
-    check(f.title.trim(), "Введите название");
-    const id = uid();
-    db.tests.unshift({
-      id,
-      title: f.title.trim(),
-      topic: f.topic.trim(),
-      published: false,
-      questions: [],
-    });
-    save();
-    return go("edit_test", { test_id: id });
-  } else if (page === "edit") {
-    check(!test.published || action === "topic", "Тест опубликован");
-    const qs = test.questions;
-    switch (action) {
-      case "topic":
-        test.topic = f.topic.trim();
-        break;
-      case "rename":
-        check(f.title.trim(), "Введите название");
-        test.title = f.title.trim();
-        break;
-      case "settings":
-        check(!closed(f), "Выберите будущую дату");
-        Object.assign(test, {
-          group_id: f.group_id,
-          duration_minutes: Number(f.duration_minutes),
-          due_at: f.due_at,
-        });
-        break;
-      case "delete":
-        test.questions = qs.filter((q) => q.id !== f.question_id);
-        break;
-      case "add":
-      case "edit": {
-        const labels = fields.getAll("option").map((s) => s.trim());
-        check(
-          f.prompt.trim() &&
-            labels.every(Boolean) &&
-            new Set(labels).size === 3,
-          "Введите вопрос и три разных ответа",
-        );
-        const q = question([f.prompt.trim(), labels, Number(f.correct)]);
-        if (action === "add") qs.push(q);
-        else qs[qs.findIndex((x) => x.id === f.question_id)] = q;
-        break;
-      }
-      case "publish":
-        check(qs.length && !closed(test), "Проверьте вопросы и срок сдачи");
-        test.published = true;
-        break;
-    }
-  } else if (!teacher && action === "start") {
-    const t = find(visible, target.get("test_id"));
-    check(t && !closed(t), "Срок сдачи прошёл");
-    if (!mine(t)) {
-      const end = Math.min(
-        t.due_at ? Date.parse(t.due_at) : Infinity,
-        t.duration_minutes ? Date.now() + 60000 * t.duration_minutes : Infinity,
-      );
-      db.runs.push({
-        id: uid(),
-        student: user.id,
-        test: t.id,
-        title: t.title,
-        answers: {},
-        end: isFinite(end) ? end : null,
-      });
-      save();
-    }
-    return go("take_test", { test_id: t.id });
-  } else if (page === "take") {
-    finish(run);
-    return go("result", { attempt_id: run.id });
+  f.test_id = target.get("test_id") || test?.id;
+  f.student_id = fields.getAll("student_id");
+  f.option = fields.getAll("option");
+  if (f.due_at) f.due_at = new Date(f.due_at).toISOString();
+  if (page === "take") {
+    await pending;
+    f.answers = run.answers;
+    action = "finish";
   }
-  save();
+  const result = await api(page === "teacher" ? "new" : action, f);
+  if (result.attempt_id) return go("result", result);
+  if (result.test_id) return go("edit_test", result);
+  if (action === "start") return go("take_test", { test_id: f.test_id });
   location.reload();
 }
 document.addEventListener("submit", (event) => {

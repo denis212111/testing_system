@@ -7,13 +7,19 @@ if (page === "take") {
     const input = event.target;
     run.answers[input.name.slice(1)] = input.value;
     const status = document.querySelector("#save-status");
-    try {
-      save();
-      status.textContent = "Ответы сохранены";
-    } catch {
-      status.textContent =
-        "Не удалось сохранить ответы. Проверьте свободное место в браузере.";
-    }
+
+    status.textContent = "Сохранение…";
+    const answers = { [input.name.slice(1)]: input.value };
+    pending = pending
+      .then(() => api("save", { test_id: test.id, answers }))
+      .then((result) => {
+        if (result.attempt_id) return go("result", result);
+        status.textContent = "Ответ сохранён";
+      })
+      .catch(() => {
+        status.textContent =
+          "Ответ не сохранён. Проверьте соединение и отправьте ответы повторно.";
+      });
     progress.value = Object.keys(run.answers).length;
     progress.parentElement.style.setProperty(
       "--level",

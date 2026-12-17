@@ -294,7 +294,7 @@ function renderWorkspace({
         <div class="fields profile-photo-fields">
           <label>Фото профиля
             <input name="avatar" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="avatar-hint">
-            <small id="avatar-hint">JPG, PNG или WebP до 2 МБ. Фото хранится в браузере.</small>
+            <small id="avatar-hint">JPG, PNG или WebP до 2 МБ. Фото хранится в профиле.</small>
           </label>`;
     if (profile && profile.has_avatar) {
       html += `
@@ -636,7 +636,7 @@ function renderWorkspace({
             <input name="duration_minutes" type="number" min="1" max="180" placeholder="Без ограничения" value="${escape(test.duration_minutes || "")}">
           </label>
           <label>Сдать до (${escape(test_timezone.key)})
-            <input name="due_at" type="datetime-local" value="${escape(test.due_at ? test.due_at : "")}">
+            <input name="due_at" type="datetime-local" value="${escape(test.due_at ? new Date(Date.parse(test.due_at) - new Date(test.due_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "")}">
           </label>
         </div>
         <button class="secondary" name="action" value="settings">Сохранить условия</button>

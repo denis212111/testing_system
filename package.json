@@ -1,0 +1,14 @@
+{
+  "dependencies": {
+    "express": "^5.3.0",
+    "express-session": "^1.19.0",
+    "pg": "^8.23.1"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "init-db": "node database/init.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
