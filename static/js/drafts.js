@@ -117,7 +117,9 @@ function autosaveDraft(form) {
 }
 if (page === "teacher") autosaveDraft(document.querySelector("#new-test"));
 if (page === "edit" && !test.published && !test.archived) {
-  for (const form of document.querySelectorAll("main form:not(#import-file)"))
+  for (const form of document.querySelectorAll(
+    "main form:not(#import-file):not([data-command])",
+  ))
     autosaveDraft(form);
 }
 

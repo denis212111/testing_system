@@ -195,3 +195,202 @@ test("Автосохранение изолировано по преподав�
   await teach("rename", { test_id, title: "Дроби и проценты" });
   assert.deepEqual((await read(teacher)).drafts, {});
 });
+
+test("Папки и версии не раскрывают ответы, восстановление сохраняет исходник", async (t) => {
+  const { teach, read, teacher, other, test_id, sql } = await fixture(t);
+  await teach("folder", { test_id, folder: "Математика / Осень" });
+  await teach("rename", { test_id, title: "Дроби 2" });
+  await teach("publish", { test_id });
+  const query = { page: "edit_test", test_id: String(test_id) };
+  const history = (await state(sql, teacher, query)).versions;
+  assert.equal(history.length, 4);
+  const old = history.find((v) => v.action === "rename");
+  const detailed = await state(sql, teacher, { ...query, version: old.id });
+  assert.equal(detailed.versions.filter((v) => v.detail).length, 1);
+  assert.equal(
+    detailed.versions.find((v) => v.detail).detail.questions[0].correct,
+    0,
+  );
+  assert.deepEqual((await state(sql, other, query)).versions, []);
+  assert.deepEqual((await read()).versions, []);
+  assert.equal((await read()).tests[0].folder, null);
+  await assert.rejects(
+    teach("version", { test_id, version_id: old.id }, other),
+  );
+  const copy = await teach("version", { test_id, version_id: old.id });
+  const [draft, original] = (await read(teacher)).tests;
+  assert.equal(draft.id, String(copy.test_id));
+  assert.equal(draft.title, "Дроби");
+  assert.equal(draft.folder, "Математика / Осень");
+  assert.equal(draft.published, false);
+  assert.equal(draft.questions[0].options[0].correct, true);
+  assert.equal(original.title, "Дроби 2");
+  assert.equal(original.published, true);
+});
+
+test("Отзыв виден автору попытки и порождает новое уведомление при изменении", async (t) => {
+  const { teach, study, read, other, test_id, sql } = await fixture(t);
+  await teach("publish", { test_id });
+  await study("start", { test_id });
+  const [question] = (await read()).tests[0].questions;
+  const { attempt_id } = await study("answer", {
+    test_id,
+    question_id: question.id,
+    option_id: question.options[1].id,
+  });
+  const form = { attempt_id, feedback: "Повторите дроби" };
+  await assert.rejects(teach("feedback", form, other));
+  await teach("feedback", form);
+  const data = await read();
+  assert.equal(data.runs[0].feedback, form.feedback);
+  assert.equal(data.notifications[0].kind, "feedback");
+  const [stranger] = await sql(
+    "INSERT INTO users(username,password_hash,role) VALUES('guest','','student') RETURNING *",
+  );
+  const visible = await read(stranger);
+  assert.equal(visible.runs.length, 0);
+  assert(!visible.notifications.some((e) => e.kind === "feedback"));
+  await teach("feedback", { attempt_id, feedback: "Исправлено" });
+  assert.notEqual(
+    (await read()).notifications[0].key,
+    data.notifications[0].key,
+  );
+  await teach("feedback", { attempt_id, feedback: "" });
+  assert.deepEqual((await read()).notifications, []);
+});
+
+test("Администратор управляет структурой и доступом без передачи паролей и учебных ответов", async (t) => {
+  const { sql, student, teacher, read } = await fixture(t);
+  const { adminAction } = require("../database/admin");
+  const [admin] = await sql(
+    "INSERT INTO users(username,password_hash,role) VALUES('admin','private','admin') RETURNING *",
+  );
+  const manage = (action, f) => adminAction(sql, admin, action, f);
+  await assert.rejects(adminAction(sql, teacher, "faculty", { name: "ИТ" }));
+  await manage("faculty", { name: "ИТ" });
+  const [faculty] = (await read(admin)).admin.faculties;
+  await manage("program", { faculty_id: faculty.id, name: "Информатика" });
+  const [program] = (await read(admin)).admin.programs;
+  await manage("organization", { name: "Колледж", logo: "" });
+  await manage("access", {
+    member_id: student.id,
+    role: "teacher",
+    disabled: true,
+    program_id: program.id,
+  });
+  const [changed] = await sql("SELECT * FROM users WHERE id=$1", student.id);
+  assert.equal(changed.session_version, 1);
+  assert.equal(changed.disabled, true);
+  assert.equal(changed.role, "teacher");
+  assert.equal(String(changed.program_id), program.id);
+  await assert.rejects(
+    manage("access", { member_id: admin.id, role: "teacher" }),
+  );
+  await assert.rejects(
+    manage("access", { member_id: teacher.id, role: "student" }),
+  );
+  await assert.rejects(
+    manage("enroll", { role: "admin", name: "root", password: "password123" }),
+  );
+  const data = await read(admin);
+  assert.equal(data.organization.name, "Колледж");
+  assert.deepEqual(data.tests, []);
+  assert(!JSON.stringify(data).includes("private"));
+  assert.equal((await read(teacher)).admin, undefined);
+});
+
+test("Демонстрационные сдачи соответствуют ответам", async (t) => {
+  const { sql, teacher, student } = await fixture(t);
+  const { addQuestion } = require("../database/db");
+  for (const [title, topic, questions] of require("../database/demo")) {
+    const [test] = await sql(
+      "INSERT INTO tests(teacher_id,title,topic,published) VALUES($1,$2,$3,true) RETURNING id",
+      teacher.id,
+      title,
+      topic,
+    );
+    for (const q of questions) await addQuestion(sql, test.id, ...q);
+  }
+  await sql(
+    "UPDATE tests SET teacher_id=(SELECT id FROM users WHERE username='other') WHERE NOT published",
+  );
+  await require("../database/demo-activity")(sql);
+  const bad =
+    await sql(`SELECT a.id FROM attempts a LEFT JOIN student_answers s ON s.attempt_id=a.id
+    LEFT JOIN answer_options o ON s.option_id=o.id GROUP BY a.id
+    HAVING count(o.id)<>a.total OR count(*) FILTER(WHERE o.correct)<>a.score`);
+  assert.deepEqual(bad, []);
+  assert.equal((await state(sql, student)).runs.length, 4);
+});
+
+test("HTTP: PDF и QR доступны только владельцу, блокировка завершает сеанс", async (t) => {
+  const { sql, teach, teacher, test_id } = await fixture(t);
+  const http = require("node:http");
+  const { once } = require("node:events");
+  const app = require("../server/app");
+  const password = "Only-test-751";
+  await sql("UPDATE users SET password_hash=$1", await hash(password));
+  await teach("publish", { test_id });
+  await teach("create", { name: "ИС-21" });
+  const [group] = await sql("SELECT id FROM study_groups");
+  // HTTP requests share the rollback-only fixture, each with a separate savepoint.
+  const statements = {
+    BEGIN: "SAVEPOINT request",
+    COMMIT: "RELEASE SAVEPOINT request",
+    ROLLBACK: "ROLLBACK TO request",
+  };
+  t.mock.method(pool, "connect", async () => ({
+    query: async (q, args = []) => ({
+      rows: await sql(statements[q] || q, ...args),
+    }),
+    release() {},
+  }));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const host = "127.0.0.1:" + (process.env.PORT || 5001);
+  async function request(path, cookie = "", data) {
+    const req = http.request({
+      host: "127.0.0.1",
+      port: server.address().port,
+      path,
+      method: data ? "POST" : "GET",
+      headers: {
+        host,
+        origin: "http://" + host,
+        cookie,
+        "Content-Type": "application/json",
+      },
+    });
+    req.end(data && JSON.stringify(data));
+    const [res] = await once(req, "response");
+    const chunks = [];
+    for await (const chunk of res) chunks.push(chunk);
+    return {
+      status: res.statusCode,
+      body: Buffer.concat(chunks),
+      cookie: res.headers["set-cookie"]?.[0].split(";")[0],
+    };
+  }
+  const qr = "/api/qr/" + group.id;
+  const report = "/api/report/" + test_id;
+  for (const name of ["student", "other", "teacher"]) {
+    const auth = await request("/api/login", "", { username: name, password });
+    assert.equal(auth.status, 200);
+    const image = await request(qr, auth.cookie);
+    const pdf = await request(report, auth.cookie);
+    if (name === "teacher") {
+      assert.equal(pdf.body.subarray(0, 5).toString(), "%PDF-");
+      assert.equal(image.body.subarray(1, 4).toString(), "PNG");
+      await sql("UPDATE users SET disabled=true WHERE id=$1", teacher.id);
+      assert.equal((await request(report, auth.cookie)).status, 404);
+      assert.equal(
+        (await request("/api/login", "", { username: name, password })).status,
+        400,
+      );
+    } else {
+      assert.equal(image.status, 404);
+      assert.equal(pdf.status, 404);
+    }
+  }
+});

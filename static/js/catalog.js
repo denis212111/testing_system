@@ -1,5 +1,11 @@
 function initCatalog() {
   const input = document.querySelector("#catalog-search");
+  const folder = document.querySelector("#folder-filter");
+  if (folder) {
+    if ([...folder.options].some((o) => o.value === params.get("folder")))
+      folder.value = params.get("folder");
+    folder.onchange = update;
+  }
   const select = document.querySelector("#catalog-sort");
   const links = [...document.querySelectorAll("[data-topic]")];
   const sections = [...document.querySelectorAll("#test-results > section")];
@@ -36,6 +42,8 @@ function initCatalog() {
         sorters[select.value](a.t, b.t),
       )) {
         node.hidden = !!(
+          (folder?.value &&
+            folder.value !== (t.folder ? "+" + t.folder : "-")) ||
           (topic && t.topic !== topic) ||
           ![t.title, t.topic, t.group_name]
             .join(" ")
@@ -46,14 +54,16 @@ function initCatalog() {
         if (!node.hidden) total++;
       }
       section.querySelector(".section-count").textContent = total;
-      section.hidden = total === 0 && !!(topic || query);
+      section.hidden = total === 0 && !!(topic || query || folder?.value);
       count += total;
     }
-    document.querySelector("#no-matches").hidden = !!count || !(query || topic);
+    document.querySelector("#no-matches").hidden =
+      !!count || !(query || topic || folder?.value);
     const url = new URL(location.href);
     for (const [key, value] of Object.entries({
       topic,
       q: input.value,
+      folder: folder?.value,
       sort: select.value === "recent" ? "" : select.value,
     })) {
       if (value) url.searchParams.set(key, value);
@@ -70,6 +80,7 @@ function initCatalog() {
     };
   input.oninput = select.onchange = update;
   document.querySelector("#reset-search").onclick = () => {
+    if (folder) folder.value = "";
     topic = input.value = "";
     select.value = "recent";
     update();
@@ -106,7 +117,7 @@ function initPlanner() {
   const today = new Date();
   const { escape } = createComponents({});
   const items = visible
-    .filter((t) => t.due_at)
+    .filter((t) => t.due_at && !t.archived)
     .sort((a, b) => Date.parse(a.due_at) - Date.parse(b.due_at));
   const monthOf = (d) => d.getFullYear() * 12 + d.getMonth();
   const dates = items.map((t) => new Date(t.due_at));
@@ -146,12 +157,16 @@ function initPlanner() {
         list
           .map((t) => {
             const a = mine(t);
-            const link = a?.submitted_at
-              ? url_for("result", { attempt_id: a.id })
-              : !closed(t)
-                ? url_for("take_test", { test_id: t.id })
-                : null;
-            return `<article class="row deadline"><div><strong>${escape(t.title)}</strong><small>До ${formatDate(t.due_at)}</small></div>
+            const link = teacher
+              ? url_for(t.published ? "results" : "edit_test", {
+                  test_id: t.id,
+                })
+              : a?.submitted_at
+                ? url_for("result", { attempt_id: a.id })
+                : !closed(t)
+                  ? url_for("take_test", { test_id: t.id })
+                  : null;
+            return `<article class="row deadline"><div><strong>${escape(t.title)}${teacher && !t.published ? " · Черновик" : ""}</strong><small>До ${formatDate(t.due_at)}</small></div>
         ${link ? `<a href="${escape(link)}">${a?.submitted_at ? "Результат" : a ? "Продолжить" : "Открыть"}</a>` : "Срок прошёл"}</article>`;
           })
           .join("") || "<p>Нет заданий со сроком сдачи.</p>"

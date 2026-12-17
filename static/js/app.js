@@ -55,10 +55,19 @@ const attempt = db.runs.find(
 );
 function route() {
   const p = params.get("page");
-  if (!user) return ["register", "recover"].includes(p) ? p : "login";
+  if (!user)
+    return !p || p === "index"
+      ? "landing"
+      : ["register", "recover", "demo"].includes(p)
+        ? p
+        : "login";
   if (p === "account_profile") return "profile";
   if (["account", "settings"].includes(p)) return p;
+  if (user.role === "admin")
+    return ["people", "structure", "audit"].includes(p) ? p : "admin";
   if (teacher) {
+    if (p === "teacher" || location.hash === "#new-test") return "teacher";
+    if (p === "calendar") return p;
     if (["groups", "reports", "archive", "bank", "analytics"].includes(p))
       return p;
     if (test && p === "preview" && test.questions.length) return p;
@@ -82,10 +91,17 @@ function route() {
     if (["result", "take_test", "practice"].includes(p) && attempt)
       return "result";
   }
-  return user.role;
+  return teacher ? "overview" : user.role;
 }
 const page = route();
 const titles = {
+  landing: "Платформа для учебных групп",
+  demo: "Демонстрация",
+  overview: "Обзор",
+  admin: "Организация",
+  people: "Пользователи",
+  structure: "Факультеты и специальности",
+  audit: "Журнал действий",
   recover: "Восстановление пароля",
   settings: "Настройки",
   calendar: "Календарь заданий",
@@ -298,6 +314,7 @@ if (user) {
   document.querySelector(".auth-layout").outerHTML = renderWorkspace(workspace);
 } else {
   document.querySelector("#logout").remove();
+  if (["landing", "demo"].includes(page)) landing();
   if (["register", "recover"].includes(page)) {
     document
       .querySelector("main")

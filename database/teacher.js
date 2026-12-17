@@ -1,3 +1,4 @@
+const { snapshot, restoreVersion } = require("./history");
 const { saveDraft, clearDraft } = require("./drafts");
 const { validateQuestion, copyQuestions, fromBank } = require("./questions");
 const { check } = require("./runs");
@@ -12,6 +13,21 @@ async function applyAction(sql, user, action, f) {
   const title = f.title?.trim(),
     topic = f.topic?.trim();
   check(!topic || topic.length <= 60);
+  if (action === "feedback") {
+    check(typeof f.feedback === "string" && f.feedback.length <= 1000);
+    check(
+      (
+        await sql(
+          `UPDATE attempts a SET feedback=$3,feedback_at=clock_timestamp()
+      FROM tests t WHERE t.id=a.test_id AND t.teacher_id=$1 AND a.id=$2 RETURNING a.id`,
+          user.id,
+          f.attempt_id,
+          f.feedback.trim(),
+        )
+      ).length,
+    );
+    return;
+  }
   if (action === "rotate") {
     check(
       (
@@ -81,15 +97,26 @@ async function applyAction(sql, user, action, f) {
     user.id,
   );
   check(test);
+  if (action === "version") return restoreVersion(sql, test, f.version_id);
   if (action === "copy") {
     const [draft] = await sql(
-      `INSERT INTO tests(teacher_id,title,topic,group_id,duration_minutes,shuffle,max_attempts)
-      SELECT teacher_id,left('Копия · '||title,120),topic,group_id,duration_minutes,shuffle,max_attempts
+      `INSERT INTO tests(teacher_id,title,topic,folder,group_id,duration_minutes,shuffle,max_attempts)
+      SELECT teacher_id,left('Копия · '||title,120),topic,folder,group_id,duration_minutes,shuffle,max_attempts
       FROM tests WHERE id=$1 RETURNING id`,
       test.id,
     );
     await copyQuestions(sql, user.id, draft.id, test.id, null);
     return { test_id: draft.id };
+  }
+  await snapshot(sql, test.id, action);
+  if (action === "folder") {
+    check(typeof f.folder === "string" && f.folder.length <= 80);
+    await sql(
+      "UPDATE tests SET folder=$2 WHERE id=$1",
+      test.id,
+      f.folder.trim(),
+    );
+    return;
   }
   if (action === "archive" || action === "restore") {
     await sql(

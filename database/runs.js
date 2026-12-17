@@ -27,6 +27,11 @@ async function complete(sql, run, answers) {
     answers,
   );
   await sql("DELETE FROM test_runs WHERE student_id=$1 AND test_id=$2", ...ids);
+  await sql(
+    "INSERT INTO audit_events(actor,action,target) VALUES($1,'submit',$2)",
+    run.student_id,
+    attempt.id,
+  );
   return { attempt_id: attempt.id };
 }
 async function expire(sql, user) {

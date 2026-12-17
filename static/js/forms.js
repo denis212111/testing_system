@@ -21,9 +21,22 @@ async function submitForm(form, action) {
     await api(page, f);
     if (page === "recover")
       return finish("Пароль изменён. Войдите с новым паролем.", "login");
-    return go("index");
+    const invite = params.get("code");
+    return invite ? go("join", { code: invite }) : go("index");
   }
 
+  if (form.dataset.command) {
+    const command = form.dataset.command;
+    if (command === "organization") {
+      f.logo = f.remove ? "" : db.organization.logo;
+      if (f.file.size) f.logo = await resizeLogo(f.file);
+      delete f.file;
+    }
+    const result = await api(command, f);
+    if (command === "version")
+      return finish("Версия восстановлена в черновик", "edit_test", result);
+    return finish("Изменения сохранены");
+  }
   if (form.id === "issue-code") {
     const { code } = await api("recovery_code", f);
     form.reset();

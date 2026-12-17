@@ -52,6 +52,7 @@ function renderAccount(data, ui) {
     </section>`;
   } else if (page == "account" && session.role == "student") {
     html += `
+    ${studentProgress(data)}
     <div class="student-account-grid">
       <section class="card activity-calendar" id="activity" aria-labelledby="activity-title">
         <div class="row activity-heading">
@@ -153,6 +154,8 @@ function renderAccount(data, ui) {
     html += `
       </section>
     </div>`;
+  } else if (session.role === "admin") {
+    html += '<a class="button" href="?page=admin">Управление организацией</a>';
   } else if (page == "account") {
     html += `
     <section class="metrics" aria-label="Личная статистика">`;

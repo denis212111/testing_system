@@ -25,33 +25,45 @@ function createComponents(data) {
   }
   function main_navigation(placement) {
     const teacher = session.role === "teacher";
+    const admin = session.role === "admin";
     const links = [
-      [
-        "index",
-        "Мои тесты",
-        [
-          "student",
-          "teacher",
-          "edit",
-          "start",
-          "take",
-          "result",
-          "practice",
-          "preview",
-        ],
-      ],
-      ...(teacher
+      ...(admin
         ? [
-            ["groups", "Группы"],
-            ["bank", "Банк вопросов"],
-            ["reports", "Ведомости", ["reports", "results"]],
-            ["analytics", "Аналитика"],
-            ["archive", "Архив"],
+            ["admin", "Организация"],
+            ["people", "Пользователи"],
+            ["structure", "Структура"],
+            ["audit", "Журнал действий"],
           ]
         : [
-            ["favorites", "Избранное"],
-            ["calendar", "Календарь"],
-            ["join", "Мои группы"],
+            ...(teacher ? [["overview", "Обзор"]] : []),
+            [
+              teacher ? "teacher" : "student",
+              "Мои тесты",
+              [
+                "student",
+                "teacher",
+                "edit",
+                "start",
+                "take",
+                "result",
+                "practice",
+                "preview",
+              ],
+            ],
+            ...(teacher
+              ? [
+                  ["groups", "Группы"],
+                  ["calendar", "Календарь"],
+                  ["bank", "Банк вопросов"],
+                  ["reports", "Ведомости", ["reports", "results"]],
+                  ["analytics", "Аналитика"],
+                  ["archive", "Архив"],
+                ]
+              : [
+                  ["favorites", "Избранное"],
+                  ["calendar", "Календарь"],
+                  ["join", "Мои группы"],
+                ]),
           ]),
       ["account", "Личный кабинет", ["account", "profile"]],
       ["settings", "Настройки"],
@@ -59,7 +71,7 @@ function createComponents(data) {
     return `<nav class="${escape(placement)}" aria-label="Основное меню">${links
       .map(
         ([route, label, pages = [route]]) =>
-          `<a class="account-link" href="${escape(url_for(route))}" ${pages.includes(page) ? 'aria-current="page"' : ""}>${label}</a>`,
+          `<a class="account-link" href="${escape(url_for(route))}" ${pages.includes(page) ? 'aria-current="page"' : ""}>${icon(route)}${label}</a>`,
       )
       .join("")}</nav>`;
   }

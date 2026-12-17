@@ -4,11 +4,17 @@ transaction(async (sql) => {
   if (!process.argv.includes("--demo")) return;
   if ((await sql("SELECT 1 FROM users LIMIT 1")).length)
     throw Error("Демоданные доступны только для пустой базы");
-  for (const role of ["teacher", "student"]) {
+  for (const role of ["teacher", "student", "admin"]) {
     const [{ id }] = await sql(
       "INSERT INTO users(username,role,password_hash) VALUES($1,$1,$2) RETURNING id",
       role,
-      await hash(role === "teacher" ? "Teacher-demo1" : "Student-demo1"),
+      await hash(
+        role === "teacher"
+          ? "Teacher-demo1"
+          : role === "admin"
+            ? "Admin-demo1"
+            : "Student-demo1",
+      ),
     );
     if (role === "teacher")
       for (const [title, topic, questions] of require("./demo")) {
@@ -21,4 +27,5 @@ transaction(async (sql) => {
         for (const q of questions) await addQuestion(sql, test.id, ...q);
       }
   }
+  await require("./demo-activity")(sql);
 }).finally(() => pool.end());

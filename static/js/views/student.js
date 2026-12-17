@@ -135,6 +135,8 @@ function renderStudent(data, ui) {
         <span>Точность</span>
       </div>
     </section>`;
+    if (attempt.feedback)
+      html += `<section class="card"><h2>Комментарий преподавателя</h2><p class="feedback-text">${escape(attempt.feedback)}</p><small>${local_date(attempt.feedback_at)}</small></section>`;
     if (!data.resultTest.reviewable) {
       html += `<section class="card"><h2>Разбор пока закрыт</h2>
       <p>Он откроется после последней попытки или окончания срока сдачи. Осталось попыток: ${data.resultTest.max_attempts - data.resultTest.used}.</p>

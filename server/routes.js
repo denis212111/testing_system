@@ -5,15 +5,13 @@ const { pool, transaction, hash, matches } = require("../database/db");
 const state = require("../database/state");
 const teacherAction = require("../database/teacher");
 const { studentAction, check } = require("../database/runs");
-const html = require("node:fs").readFileSync(
-  __dirname + "/../index.html",
-  "utf8",
-);
+const { readFile } = require("node:fs/promises");
 
 async function current(sql, req) {
   if (!req.session.uid) return;
   const [user] = await sql(
-    "SELECT id,username,role,session_version FROM users WHERE id=$1 AND session_version=$2",
+    "SELECT id,username,role,session_version FROM users WHERE id=$1 AND session_version=$2 AND NOT disabled" +
+      (req.method === "POST" ? " FOR UPDATE" : ""),
     req.session.uid,
     req.session.version,
   );
@@ -21,6 +19,12 @@ async function current(sql, req) {
 }
 const pages = new Set([
   "index",
+  "overview",
+  "admin",
+  "people",
+  "structure",
+  "audit",
+  "demo",
   "teacher",
   "student",
   "register",
@@ -46,11 +50,19 @@ const pages = new Set([
 ]);
 router.get(["/", "/index.html"], async (req, res, next) => {
   if (req.query.page && !pages.has(req.query.page)) return next();
+  // Express читает скрипты с диска при каждом запросе. Обновляем и список подключений.
+  const html = await readFile(__dirname + "/../index.html", "utf8");
   const data = await transaction(async (sql) => {
     const user = await current(sql, req);
     return user
-      ? state(sql, user)
-      : { users: [], groups: [], tests: [], runs: [] };
+      ? state(sql, user, req.query)
+      : {
+          organization: (await sql("SELECT name,logo FROM organization"))[0],
+          users: [],
+          groups: [],
+          tests: [],
+          runs: [],
+        };
   });
   res.send(
     html.replace(
@@ -74,6 +86,31 @@ router.get("/api/notifications", async (req, res) => {
   if (!items) return res.status(401).json({ error: "Войдите заново" });
   res.json(items);
 });
+router.get("/api/qr/:id", async (req, res) => {
+  const group = await transaction(async (sql) => {
+    const user = await current(sql, req);
+    if (user?.role !== "teacher") return;
+    return (
+      await sql(
+        "SELECT invite_code FROM study_groups WHERE teacher_id=$1 AND id::text=$2",
+        user.id,
+        req.params.id,
+      )
+    )[0];
+  });
+  if (!group) return res.sendStatus(404);
+  const code = group.invite_code;
+  const payload = process.env.PUBLIC_URL
+    ? new URL(
+        "/?page=join&code=" + encodeURIComponent(code),
+        process.env.PUBLIC_URL,
+      ).href
+    : code;
+  res
+    .type("png")
+    .send(await require("qrcode").toBuffer(payload, { width: 320 }));
+});
+router.get("/api/report/:id", require("./report")(current));
 router.post("/api/:action", async (req, res) => {
   const action = req.params.action,
     f = req.body;
@@ -110,8 +147,14 @@ router.post("/api/:action", async (req, res) => {
       );
       if (action === "login") {
         check(
-          account && (await matches(f.password, account.password_hash)),
+          account &&
+            !account.disabled &&
+            (await matches(f.password, account.password_hash)),
           "Неверный логин или пароль",
+        );
+        await sql(
+          "INSERT INTO audit_events(actor,action) VALUES($1,'login')",
+          account.id,
         );
         return { account };
       }
@@ -125,10 +168,28 @@ router.post("/api/:action", async (req, res) => {
         name,
         await hash(f.password),
       );
+      await sql(
+        "INSERT INTO audit_events(actor,action) VALUES($1,'register')",
+        created.id,
+      );
       return { account: created };
     }
     const user = await current(sql, req);
     check(user, "Войдите заново");
+    if (!["read", "draft", "answer"].includes(action)) {
+      const target =
+        user.role === "admin" && action === "access"
+          ? [f.member_id, f.role, f.disabled ? "блокировка" : "доступ"].join(
+              " · ",
+            )
+          : f.test_id || f.attempt_id || f.group_id || f.name || "";
+      await sql(
+        "INSERT INTO audit_events(actor,action,target) VALUES($1,$2,$3)",
+        user.id,
+        action,
+        String(target).slice(0, 120),
+      );
+    }
     if (action === "recovery_code") return issueCode(sql, user, f);
     if (action === "read") {
       check(Array.isArray(f.keys) && f.keys.length <= 50);
@@ -178,6 +239,8 @@ router.post("/api/:action", async (req, res) => {
       );
       return;
     }
+    if (user.role === "admin")
+      return require("../database/admin").adminAction(sql, user, action, f);
     return user.role === "teacher"
       ? teacherAction(sql, user, action, f)
       : studentAction(sql, user, action, f);

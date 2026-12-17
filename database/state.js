@@ -1,6 +1,6 @@
 const notifications = require("./notifications");
 const { expire, activeRun } = require("./runs");
-module.exports = async function state(sql, user) {
+module.exports = async function state(sql, user, query = {}) {
   await expire(sql, user);
   const teacher = user.role === "teacher";
   const [profile] = await sql(
@@ -9,7 +9,7 @@ module.exports = async function state(sql, user) {
   );
   const users = teacher
     ? await sql(
-        "SELECT id::text,username,role FROM users WHERE role='student' ORDER BY username",
+        "SELECT id::text,username,role,p.full_name FROM users LEFT JOIN profiles p ON p.user_id=users.id WHERE role='student' ORDER BY username",
       )
     : [];
   users.push({
@@ -21,6 +21,18 @@ module.exports = async function state(sql, user) {
       ? "data:image/jpeg;base64," + profile.avatar.toString("base64")
       : "",
   });
+  const [organization] = await sql("SELECT name,logo FROM organization");
+  if (user.role === "admin")
+    return {
+      organization,
+      users,
+      userId: String(user.id),
+      groups: [],
+      tests: [],
+      runs: [],
+      notifications: [],
+      admin: await require("./admin").adminState(sql),
+    };
   const groups = await sql(
     `SELECT g.id::text,g.name,CASE WHEN g.teacher_id=$1 THEN g.invite_code END invite_code,array_remove(array_agg(m.student_id::text),NULL) members
  FROM study_groups g LEFT JOIN group_students m ON m.group_id=g.id
@@ -28,7 +40,7 @@ module.exports = async function state(sql, user) {
     user.id,
   );
   const tests = await sql(
-    `SELECT t.id::text,title,topic,published,group_id::text,due_at,duration_minutes,archived,shuffle,max_attempts,published_at,
+    `SELECT t.id::text,title,topic,CASE WHEN $3 THEN NULL ELSE folder END folder,published,group_id::text,due_at,duration_minutes,archived,shuffle,max_attempts,published_at,
  (group_id IS NULL OR group_id=ANY($2::int[])) assigned,
  EXISTS (SELECT FROM favorites f WHERE f.test_id=t.id AND f.student_id=$1) favorite,
  (due_at<=now()) overdue,
@@ -42,7 +54,7 @@ module.exports = async function state(sql, user) {
   );
 
   const runs = await sql(
-    `SELECT a.id::text,a.test_id::text test,a.student_id::text student,t.title,score,total,submitted_at,a.attempt_no,a.question_order,
+    `SELECT a.id::text,a.test_id::text test,a.student_id::text student,t.title,score,total,a.feedback,a.feedback_at,submitted_at,a.attempt_no,a.question_order,
  coalesce(jsonb_object_agg(s.question_id,s.option_id::text) FILTER(WHERE s.option_id IS NOT NULL),'{}') answers
  FROM attempts a JOIN tests t ON t.id=a.test_id LEFT JOIN student_answers s ON s.attempt_id=a.id
  WHERE t.teacher_id=$1 OR a.student_id=$1 GROUP BY a.id,t.title ORDER BY a.id DESC`,
@@ -105,7 +117,20 @@ module.exports = async function state(sql, user) {
         user.id,
       )
     : [];
+  const versions =
+    teacher &&
+    query.page === "edit_test" &&
+    tests.some((t) => t.id === query.test_id)
+      ? await sql(
+          `SELECT id,action,created_at,snapshot->>'title' title,jsonb_array_length(snapshot->'questions') count,
+      CASE WHEN id::text=$2 THEN snapshot END detail FROM test_versions WHERE test_id=$1 ORDER BY id DESC`,
+          query.test_id,
+          query.version || "",
+        )
+      : [];
   return {
+    organization,
+    versions,
     users,
     tests,
     groups,

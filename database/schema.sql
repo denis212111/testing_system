@@ -141,3 +141,43 @@ CREATE TABLE IF NOT EXISTS editor_drafts (
     payload JSONB NOT NULL,
     PRIMARY KEY (teacher_id, slot)
 );
+
+-- Одно учреждение на установку. Все существующие записи сохраняются.
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK(role IN ('student','teacher','admin'));
+ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS organization (
+  id integer PRIMARY KEY CHECK(id=1),
+  name text NOT NULL DEFAULT 'Зачёт',
+  logo text NOT NULL DEFAULT ''
+);
+INSERT INTO organization(id) VALUES(1) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS faculties (
+  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  name text NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS programs (
+  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  faculty_id integer NOT NULL REFERENCES faculties(id),
+  name text NOT NULL,
+  UNIQUE(faculty_id,name)
+);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS program_id integer REFERENCES programs(id);
+CREATE TABLE IF NOT EXISTS audit_events (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  actor integer NOT NULL REFERENCES users(id),
+  action text NOT NULL,
+  target text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE attempts ADD COLUMN IF NOT EXISTS feedback text NOT NULL DEFAULT '';
+ALTER TABLE attempts ADD COLUMN IF NOT EXISTS feedback_at timestamptz;
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS folder text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS test_versions (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  test_id integer NOT NULL REFERENCES tests(id),
+  action text NOT NULL,
+  snapshot jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS versions_by_test ON test_versions(test_id,id DESC);

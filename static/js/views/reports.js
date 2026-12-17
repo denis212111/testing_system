@@ -76,7 +76,7 @@ function renderReports(data, ui) {
                 <td role="cell">
                   <div class="reports-actions">
                     <a class="button secondary" href="${escape(url_for("results", { test_id: test.id, group: group_filter || null }))}" aria-label="Открыть ведомость — ${escape(test.title)}">Открыть</a>
-                    <a class="button secondary" href="${escape(url_for("results", { test_id: test.id, format: "xlsx" }))}" aria-label="Скачать Excel — ${escape(test.title)}">Excel</a>
+                    <a class="button secondary" href="${escape(url_for("results", { test_id: test.id, format: "xlsx" }))}" aria-label="Скачать Excel — ${escape(test.title)}">Excel</a><a class="button secondary" href="/api/report/${test.id}">PDF</a>
                   </div>
                 </td>
               </tr>`;
@@ -93,7 +93,7 @@ function renderReports(data, ui) {
     html += `
     <div class="row results-header">
       <h2>Ведомость результатов</h2>
-      <a class="button secondary" href="${escape(url_for("results", { test_id: test.id, format: "xlsx" }))}">Скачать Excel</a>
+      <div class="actions"><a class="button secondary" href="${escape(url_for("results", { test_id: test.id, format: "xlsx" }))}">Скачать Excel</a><a class="button" href="/api/report/${test.id}">Скачать PDF</a></div>
     </div>`;
     if (attempts.length) {
       html += `
@@ -103,7 +103,12 @@ function renderReports(data, ui) {
           <tbody>`;
       for (const attempt of attempts) {
         html += `
-            <tr><td>${escape(attempt.username)}</td><td>${attempt.attempt_no}</td><td>${escape(attempt.score)} из ${escape(attempt.total)}</td><td>${escape(percent(attempt).toLocaleString("ru"))}%</td><td>${grade(attempt)}</td><td>${local_date(attempt.submitted_at)}</td></tr>`;
+            <tr id="attempt-${attempt.id}"><td>${escape(attempt.username)}
+            <details><summary>${attempt.feedback ? "Изменить отзыв" : "Комментарий"}</summary>
+            <form class="fields feedback-form" method="post" data-command="feedback">
+            <input type="hidden" name="attempt_id" value="${attempt.id}">
+            <textarea name="feedback" aria-label="Комментарий студенту" maxlength="1000" rows="3">${escape(attempt.feedback)}</textarea><button>Сохранить</button>
+            </form></details></td><td>${attempt.attempt_no}</td><td>${escape(attempt.score)} из ${escape(attempt.total)}</td><td>${escape(percent(attempt).toLocaleString("ru"))}%</td><td>${grade(attempt)}</td><td>${local_date(attempt.submitted_at)}</td></tr>`;
       }
       html += `</tbody>
         </table>

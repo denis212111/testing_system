@@ -20,9 +20,9 @@ function renderTools(data, ui) {
       <output id="recovery-output" aria-live="polite"></output></form></section>`;
     case "join":
       return `<form class="card fields" id="join-group" method="post">
-        <h2>Вступить в группу</h2><label>Код от преподавателя<input name="code" maxlength="20" placeholder="Например, 2B51C33AD0" required autocomplete="off"></label>
+        <h2>Вступить в группу</h2><label>Код от преподавателя<input name="code" value="${escape(params.get("code"))}" maxlength="20" placeholder="Например, 2B51C33AD0" required autocomplete="off"></label>
         <button>Вступить</button>
-        </form>${groups.map((g) => `<article class="card row"><h2>${escape(g.name)}</h2><span class="pill">Тестов: ${all.filter((t) => t.group_id === g.id).length}</span></article>`).join("")}`;
+        </form>${groups.map((g) => `<article class="card row" id="group-${g.id}"><h2>${escape(g.name)}</h2><span class="pill">Тестов: ${all.filter((t) => t.group_id === g.id).length}</span></article>`).join("")}`;
     case "preview":
     case "practice": {
       const preview = page === "preview";
@@ -39,8 +39,7 @@ function renderTools(data, ui) {
     }
     case "calendar":
       return '<div id="planner"></div>';
-    case "analytics":
-      return groupAnalytics(all, groups, ui);
+
     case "bank":
       return questionBank(all, bank, test, ui);
     default:
@@ -77,7 +76,7 @@ function questionBank(all, bank, test, { escape }) {
       ? `<div class="row">
     <label>Добавить в черновик<select name="test_id">${drafts.map((t) => `<option value="${t.id}" ${test?.id === t.id ? "selected" : ""}>${escape(t.title)}</option>`).join("")}</select></label>
     <button id="bank-add" disabled>Добавить выбранные</button></div>`
-      : '<a href="?page=index#new-test">Создать черновик для добавления вопросов</a>'
+      : '<a href="?page=teacher#new-test">Создать черновик для добавления вопросов</a>'
   }
   <label>Поиск по банку<input type="search" id="bank-search" placeholder="Вопрос, ответ или название теста"></label>
   <div id="bank-list">${[...saved, ...source].join("")}<p id="bank-empty" hidden>Подходящих вопросов нет.</p></div></form>`;

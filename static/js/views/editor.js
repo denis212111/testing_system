@@ -23,6 +23,7 @@ function renderEditor(data, ui) {
       <button class="secondary" data-task="copy" data-id="${test.id}">Копировать</button>
       </div>
     </div>`;
+  html += versionPanel(test, escape);
   if (test.archived)
     html += `<div class="card row">Тест в архиве <button data-task="restore" data-id="${test.id}">Вернуть из архива</button></div>`;
   else

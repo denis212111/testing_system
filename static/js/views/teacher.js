@@ -19,6 +19,12 @@ function renderTeacher(data, ui) {
       ${page === "teacher" ? '<a class="button" href="#new-test">Создать тест</a>' : ""}
     </div>
     ${topic_filter(topics, selected_topic)}
+    <div class="folder-control"><label for="folder-filter">${icon("folder")} Папка</label>
+    <select id="folder-filter"><option value="">Все папки</option><option value="-">Без папки</option>
+    ${[...new Set(tests.map((t) => t.folder).filter(Boolean))]
+      .sort()
+      .map((f) => `<option value="+${escape(f)}">${escape(f)}</option>`)
+      .join("")}</select></div>
     <section id="test-results" aria-label="Список тестов" data-count="${escape(tests.length)}">`;
     for (const [published, heading, section_id] of sections) {
       const items = tests.filter((t) => t.published === published);
@@ -50,6 +56,8 @@ function renderTeacher(data, ui) {
             html += `
                         ${escape(test.title)}`;
           }
+          if (test.folder)
+            html += `<small class="test-table-topic">${icon("folder")} ${escape(test.folder)}</small>`;
           if (test.topic) {
             html += `<small class="test-table-topic">${escape(test.topic)}</small>`;
           }
@@ -65,8 +73,13 @@ function renderTeacher(data, ui) {
                         <a class="button secondary" href="${escape(url_for("edit_test", { test_id: test.id }))}">${test.archived ? "Открыть" : "Редактировать"}</a>`;
           }
           html += `
-                    <button class="secondary" data-task="copy" data-id="${test.id}">Копировать</button>
-                    <button class="secondary" data-task="${test.archived ? "restore" : "archive"}" data-id="${test.id}">${test.archived ? "Вернуть" : "В архив"}</button>
+                    <details class="action-menu"><summary aria-label="Действия · ${escape(test.title)}">Ещё ▾</summary>
+                    <div>
+                      <a href="?page=edit_test&amp;test_id=${test.id}#versions">История версий</a>
+                      <a href="?page=edit_test&amp;test_id=${test.id}#move-test">Переместить</a>
+                      <button data-task="copy" data-id="${test.id}">Копировать</button>
+                      <button data-task="${test.archived ? "restore" : "archive"}" data-id="${test.id}">${test.archived ? "Вернуть" : "В архив"}</button>
+                    </div></details>
                     </div></td>
                   </tr>`;
         }
@@ -99,11 +112,12 @@ function renderTeacher(data, ui) {
     </form>`;
     for (const group of groups) {
       html += `
-      <article class="card">
+      <article id="group-${group.id}" class="card">
         <div class="row"><h2>${escape(group.name)}</h2><span class="pill">Студентов: ${escape(group.members.length)}</span></div>
         <div class="invite actions"><span>Код приглашения</span><strong>${escape(group.invite_code)}</strong>
         <button type="button" class="secondary" data-clipboard="${escape(group.invite_code)}">Скопировать</button>
-        <button type="button" class="secondary" data-task="rotate" data-id="${group.id}">Сменить код</button></div>`;
+        <button type="button" class="secondary" data-task="rotate" data-id="${group.id}">Сменить код</button></div>
+        <details><summary>Показать QR-код</summary><img width="200" height="200" loading="lazy" src="/api/qr/${group.id}" alt="QR-код для вступления в группу"><p>Отсканируйте код. Если сканер показывает текст, вставьте его в разделе «Мои группы».</p></details>`;
       if (students.length) {
         html += `
           <details>

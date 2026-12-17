@@ -108,12 +108,14 @@ function initNotifications() {
       items
         .map((e) => {
           const text =
-            e.kind === "result"
-              ? "Новая попытка · " + e.username
-              : e.kind === "due"
-                ? "Сдать до " + formatDate(e.due_at)
-                : "Новый тест";
-          return `<a data-key="${escape(e.key)}" class="${e.seen ? "" : "unread"}" href="?page=${teacher ? "results" : "take_test"}&amp;test_id=${e.test}"><small>${escape(text)}</small>${escape(e.title)}</a>`;
+            e.kind === "feedback"
+              ? "Комментарий преподавателя"
+              : e.kind === "result"
+                ? "Новая попытка · " + e.username
+                : e.kind === "due"
+                  ? "Сдать до " + formatDate(e.due_at)
+                  : "Новый тест";
+          return `<a data-key="${escape(e.key)}" class="${e.seen ? "" : "unread"}" href="?page=${e.kind === "feedback" ? "result&amp;attempt_id=" + e.attempt : (teacher ? "results" : "take_test") + "&amp;test_id=" + e.test}"><small>${escape(text)}</small>${escape(e.title)}</a>`;
         })
         .join("") || "<p>Новых событий пока нет.</p>";
   }
@@ -188,5 +190,5 @@ function initSettings() {
     };
   }
 }
-if (user) initNotifications();
+if (user && user.role !== "admin") initNotifications();
 if (page === "settings") initSettings();

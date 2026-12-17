@@ -16,7 +16,7 @@ function renderWorkspace(context) {
 <main class="${escape(page == "profile" ? "profile-page" : "")}">`;
   if (["edit", "start", "take", "result"].includes(page)) {
     html += `
-    <a class="back" href="${escape(url_for("index"))}">← К списку тестов</a>`;
+    <a class="back" href="${escape(url_for(session.role))}">← К списку тестов</a>`;
   } else if (page == "results") {
     html += `
     <a class="back" href="${escape(url_for("reports", { group: group_filter || null }))}">← К ведомостям</a>`;
@@ -47,7 +47,9 @@ function renderWorkspace(context) {
         <h1>${escape(title)}</h1>
         <p class="profile-name">${escape(display_name)}</p>
         <p>`;
-    html += escape(session.role == "teacher" ? "Преподаватель" : "Студент");
+    html += escape(
+      session.role == "teacher" ? "Преподаватель" : "Администратор",
+    );
     if (profile && profile.institution) {
       html += ` · `;
       html += escape(profile.institution);
@@ -57,13 +59,25 @@ function renderWorkspace(context) {
       <a class="button secondary profile-edit" href="${escape(url_for("account_profile"))}">Редактировать профиль</a>
     </section>`;
   } else if (
-    !["student", "teacher", "edit", "result", "archive"].includes(page)
+    !["overview", "student", "teacher", "edit", "result", "archive"].includes(
+      page,
+    )
   ) {
     html += `
     <h1>${escape(title)}</h1>`;
   }
 
   switch (page) {
+    case "admin":
+    case "audit":
+    case "people":
+    case "structure":
+      html += renderAdmin(data, ui);
+      break;
+    case "analytics":
+    case "overview":
+      html += teacherOverview(data, ui);
+      break;
     case "account":
     case "profile":
       html += renderAccount(data, ui);
