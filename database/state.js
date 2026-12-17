@@ -27,7 +27,8 @@ module.exports = async function state(sql, user) {
     user.id,
   );
   const tests = await sql(
-    `SELECT t.id::text,title,topic,published,group_id::text,due_at,duration_minutes
+    `SELECT t.id::text,title,topic,published,group_id::text,due_at,duration_minutes,
+ (SELECT count(*)::int FROM questions q WHERE q.test_id=t.id) question_count
  FROM tests t WHERE teacher_id=$1 OR (published AND (group_id IS NULL OR group_id=ANY($2::int[])
  OR EXISTS(SELECT 1 FROM attempts WHERE student_id=$1 AND test_id=t.id))) ORDER BY t.id DESC`,
     user.id,
@@ -55,8 +56,13 @@ module.exports = async function state(sql, user) {
   );
   for (const t of tests) {
     t.questions = questions.filter((q) => q.test_id === t.id);
-    if (!teacher && !runs.some((r) => r.test === t.id))
-      for (const q of t.questions) for (const o of q.options) delete o.correct;
+    if (!teacher && !runs.some((r) => r.test === t.id)) {
+      const run = active.find((r) => r.test === t.id);
+      const current =
+        run && t.questions.find((q) => !Object.hasOwn(run.answers, q.id));
+      t.questions = current ? [current] : [];
+      if (current) for (const option of current.options) delete option.correct;
+    }
   }
   for (const r of active) {
     r.end = r.expires_at?.getTime() || null;

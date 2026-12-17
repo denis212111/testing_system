@@ -1,32 +1,38 @@
 if (page === "take") {
   const form = document.querySelector("#test-form");
+  const button = form.querySelector("button");
   const timer = document.querySelector("#test-timer");
-  const progress = document.querySelector("#answer-progress");
-  form.addEventListener("change", (event) => {
-    if (run.end && Date.now() >= run.end) return form.requestSubmit();
-    const input = event.target;
-    run.answers[input.name.slice(1)] = input.value;
-    const status = document.querySelector("#save-status");
+  const status = document.querySelector("#save-status");
+  const question = test.questions[0];
+  let sending = false;
 
-    status.textContent = "Сохранение…";
-    const answers = { [input.name.slice(1)]: input.value };
-    pending = pending
-      .then(() => api("save", { test_id: test.id, answers }))
-      .then((result) => {
-        if (result.attempt_id) return go("result", result);
-        status.textContent = "Ответ сохранён";
-      })
-      .catch(() => {
-        status.textContent =
-          "Ответ не сохранён. Проверьте соединение и отправьте ответы повторно.";
+  form.addEventListener("change", () => {
+    if (!sending) button.disabled = !form.querySelector("input:checked");
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const selected = form.querySelector("input:checked");
+    if (sending || (question && !selected)) return;
+    sending = true;
+    button.disabled = true;
+    const fieldset = form.querySelector("fieldset");
+    if (fieldset) fieldset.disabled = true;
+    status.textContent = "Сохраняем ответ…";
+    try {
+      const result = await api("answer", {
+        test_id: test.id,
+        question_id: question?.id,
+        option_id: selected?.value,
       });
-    progress.value = Object.keys(run.answers).length;
-    progress.parentElement.style.setProperty(
-      "--level",
-      progress.value / progress.max,
-    );
-    document.querySelector("#answer-count").textContent =
-      "Отвечено " + progress.value + " из " + progress.max;
+      if (result.attempt_id) location.replace(url_for("result", result));
+      else location.reload();
+    } catch (error) {
+      sending = false;
+      button.disabled = false;
+      if (fieldset) fieldset.disabled = false;
+      status.textContent =
+        error.message + " Если ответ не отправляется, обновите страницу.";
+    }
   });
   if (timer) {
     function tick() {
@@ -34,8 +40,11 @@ if (page === "take") {
       timer.value =
         Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
       timer.parentElement.classList.toggle("mistake", left <= 60);
-      if (!left) form.requestSubmit();
-      else setTimeout(tick, 250);
+      if (!left && !sending) {
+        button.disabled = true;
+        status.textContent = "Время истекло. Подводим итоги…";
+        location.reload();
+      } else setTimeout(tick, 250);
     }
     tick();
   }

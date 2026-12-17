@@ -215,10 +215,7 @@ function renderWorkspace({
                   <a class="button" href="${escape(url_for("take_test", { test_id: test.id }))}">Продолжить тест</a>`;
           } else {
             html += `
-                  <form method="post" action="${escape(url_for("take_test", { test_id: test.id }))}">
-
-                    <button class="secondary" name="action" value="start">Начать тест</button>
-                  </form>`;
+                  <a class="button secondary" href="${escape(url_for("take_test", { test_id: test.id }))}">Начать тест</a>`;
           }
           html += `
               </div>`;
@@ -760,56 +757,42 @@ function renderWorkspace({
     </div>`;
   } else if (page == "start") {
     html += `
-    <form class="card fields" method="post">
-`;
-    if (test.duration_minutes) {
-      html += `<p>Лимит времени — ${escape(test.duration_minutes)} мин с момента начала.</p>`;
-    }
-    if (test.due_at) {
-      html += `<p>Сдать до ${local_date(test.due_at)} (${escape(test_timezone.key)})</p>`;
-    }
-    html += `
-      <button name="action" value="start">Начать тест</button>
+    <form class="card fields test-rules" method="post">
+      <h2>Правила прохождения</h2>
+      <dl class="test-facts">
+        <div><dt>Вопросов</dt><dd>${test.question_count}</dd></div>
+        <div><dt>Время</dt><dd>${test.duration_minutes ? test.duration_minutes + " мин" : "Без лимита"}</dd></div>
+        <div><dt>Срок сдачи</dt><dd>${test.due_at ? local_date(test.due_at) + " (" + escape(test_timezone.key) + ")" : "Без срока"}</dd></div>
+      </dl>
+      <ol>
+        <li>У вас одна попытка. Она начнётся после нажатия «Начать прохождение».</li>
+        <li>Выберите один вариант и нажмите «Ответить». До нажатия можно изменить выбор.</li>
+        <li>Подтверждённые ответы сохраняются. Вернуться к предыдущему вопросу нельзя.</li>
+        ${test.duration_minutes || test.due_at ? `<li>${test.duration_minutes ? "Отсчёт начнётся вместе с попыткой и продолжится, даже если закрыть страницу. " : ""}${test.due_at && test.duration_minutes ? "Если срок сдачи наступит раньше, тест закончится в этот момент. " : ""}Когда время истечёт, зачтутся только подтверждённые ответы.</li>` : ""}
+        <li>За верный ответ начисляется 1 балл, за ошибку или пропуск — 0. После последнего ответа вы увидите оценку и разбор.</li>
+      </ol>
+      <p>${gradeScale}</p>
+      <button name="action" value="start">Начать прохождение</button>
     </form>`;
   } else if (page == "take") {
-    html += `
-    <p>Выберите один вариант для каждого вопроса. Пропущенный вопрос приносит 0 баллов.</p>
-    <form method="post" id="test-form" data-total="${escape(questions.length)}"`;
-    if (remaining_ms != null) {
-      html += ` data-remaining="${escape(remaining_ms)}"`;
-    }
-    html += `>
-
+    const [question] = questions;
+    const count = Object.keys(selections).length;
+    const total = test.question_count;
+    html += `<form id="test-form" method="post">
       <section class="card test-progress" aria-label="Ход тестирования">
-        <div class="row">
-          <strong id="answer-count">Отвечено ${escape(Object.keys(selections).length)} из ${escape(questions.length)}</strong>`;
-    if (remaining_ms != null) {
-      html += `<span class="pill timer">Осталось <output id="test-timer" aria-live="off"></output></span>`;
-    }
-    html += `
-        </div>
-        ${meter(Object.keys(selections).length, questions.length, "Число отвеченных вопросов", "answer-progress")}
-        <p class="save-status" id="save-status" role="status"></p>
+        <div class="row"><strong>${question ? "Вопрос " + (count + 1) + " из " + total : "Все ответы сохранены"}</strong>
+        ${remaining_ms != null ? '<span class="pill timer">Осталось <output id="test-timer"></output></span>' : ""}</div>
+        ${meter(count, total, "Подтверждено ответов", "answer-progress")}
       </section>`;
-    for (const [index, question] of questions.entries()) {
-      html += `
-        <fieldset class="card">
-          <legend>${escape(index + 1)}. ${escape(question.prompt)}</legend>`;
-      for (const option of question.options) {
-        html += `
-            <label class="choice"><input type="radio" name="q${escape(question.id)}" value="${escape(option.id)}"`;
-        if (selections[question.id] == option.id) {
-          html += ` checked`;
-        }
-        html += `> ${escape(option.label)}</label>`;
-      }
-      html += `
-        </fieldset>`;
+    if (question) {
+      html += `<fieldset class="card"><legend>${escape(question.prompt)}</legend>`;
+      for (const option of question.options)
+        html += `<label class="choice"><input required type="radio" name="option_id" value="${escape(option.id)}"> ${escape(option.label)}</label>`;
+      html += "</fieldset>";
     }
-    html += `
-      <button>Отправить ответы</button>
-    </form>
-`;
+    html += `<div class="row"><button ${question ? "disabled" : ""}>${question ? "Ответить" : "Показать результат"}</button>
+    <span>${question && count + 1 === total ? "Последний ответ завершит тест" : ""}</span></div>
+    <p id="save-status" role="status"></p></form>`;
   } else if (page == "result") {
     html += `
     <section class="result-record" aria-labelledby="result-title">

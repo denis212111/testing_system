@@ -897,3 +897,22 @@ input[type=radio] { accent-color: var(--primary); }
 .trend-row strong { text-align: right; font-variant-numeric: tabular-nums; }
 .trend-track { background: var(--count-bg); border-radius: 12px; overflow: hidden; }
 .trend-track span { display: block; background: var(--primary); height: 12px; border-radius: inherit; }
+
+.test-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.test-facts div { padding: 14px; border-radius: 12px; background: var(--subtle); }
+.test-facts dt, .test-rules p, #test-form .row > span:not(.timer) { color: var(--muted); }
+.test-facts dd { margin: 3px 0 0; font-weight: 700; }
+.test-rules ol { margin: 0; padding-left: 1.4em; }
+.test-rules li + li { margin-top: 9px; }
+.test-rules li::marker { color: var(--link); font-weight: 700; }
+.test-rules button { justify-self: start; }
+#test-form button:disabled { opacity: .55; cursor: not-allowed; }
+#test-form .choice { padding: 14px; margin: 10px 0; }
+#test-form legend { font-size: 1.15rem; overflow-wrap: anywhere; }
+#test-form fieldset { min-width: 0; }
+#save-status:empty { display: none; }

@@ -61,22 +61,33 @@ async function studentAction(sql, user, action, f) {
   if (done) return { attempt_id: done.id };
   if (run.expired) return complete(sql, run, run.answers);
   if (action === "start") return {};
-  check(["save", "finish"].includes(action));
+
+  check(action === "answer");
   const answers = { ...run.answers };
-  const allowed = await sql(
-    "SELECT q.id,o.id AS choice FROM questions q JOIN answer_options o ON o.question_id=q.id WHERE q.test_id=$1",
+  const remaining = await sql(
+    `SELECT id FROM questions WHERE test_id=$1 AND NOT ($2::jsonb ? id::text) ORDER BY id LIMIT 2`,
     test.id,
+    answers,
   );
-  for (const [key, value] of Object.entries(f.answers || {})) {
-    check(
-      allowed.some(
-        (o) => String(o.id) === key && String(o.choice) === String(value),
-      ),
-      "Недопустимый ответ",
-    );
-    answers[key] = Number(value);
-  }
-  if (action === "finish") return complete(sql, run, answers);
+  // Старые попытки могли содержать все ответы до нажатия «Отправить».
+  if (!remaining.length) return complete(sql, run, answers);
+  const current = remaining[0].id;
+  check(
+    String(current) === f.question_id,
+    "Вопрос уже изменился. Обновите страницу.",
+  );
+  check(
+    typeof f.option_id === "string" && /^\d+$/.test(f.option_id),
+    "Выберите ответ",
+  );
+  const [option] = await sql(
+    "SELECT id FROM answer_options WHERE question_id=$1 AND id=$2",
+    current,
+    f.option_id,
+  );
+  check(option, "Выберите один из предложенных вариантов");
+  answers[current] = option.id;
+  if (remaining.length === 1) return complete(sql, run, answers);
   await sql(
     "UPDATE test_runs SET answers=$3 WHERE student_id=$1 AND test_id=$2",
     ...ids,

@@ -45,7 +45,10 @@ const attemptsFor = (t) =>
 const attempt = db.runs.find(
   (a) =>
     a.student === user?.id &&
-    a.id === params.get("attempt_id") &&
+    a.id ===
+      (params.get("page") === "take_test"
+        ? run?.id
+        : params.get("attempt_id")) &&
     a.submitted_at,
 );
 function route() {
@@ -58,7 +61,7 @@ function route() {
     if (test && p === "edit_test") return "edit";
     if (test?.published && p === "results") return p;
   } else {
-    if (p === "result" && attempt) return p;
+    if (["result", "take_test"].includes(p) && attempt) return "result";
     if (test && p === "take_test" && !closed(test) && !run?.submitted_at)
       return run ? "take" : "start";
   }
@@ -284,14 +287,18 @@ async function api(action, body) {
   if (!response.ok) throw Error(result.error || "Ошибка сохранения");
   return result;
 }
-let pending = Promise.resolve();
+
 function check(ok, message) {
   if (!ok) throw Error(message);
 }
 async function submitForm(form, action) {
   const fields = new FormData(form);
   const f = Object.fromEntries(fields);
-  const target = new URL(form.action).searchParams;
+  // Кнопка с name="action" может перекрывать свойство form.action.
+  const target = new URL(
+    form.getAttribute("action") || location.href,
+    document.baseURI,
+  ).searchParams;
   const endpoint = target.get("page");
 
   if (endpoint === "logout") {
@@ -341,11 +348,6 @@ async function submitForm(form, action) {
   f.student_id = fields.getAll("student_id");
   f.option = fields.getAll("option");
   if (f.due_at) f.due_at = new Date(f.due_at).toISOString();
-  if (page === "take") {
-    await pending;
-    f.answers = run.answers;
-    action = "finish";
-  }
   const result = await api(page === "teacher" ? "new" : action, f);
   if (result.attempt_id) return go("result", result);
   if (result.test_id) return go("edit_test", result);
@@ -354,6 +356,7 @@ async function submitForm(form, action) {
 }
 document.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (event.target.id === "test-form") return;
   submitForm(event.target, event.submitter?.value).catch((error) =>
     alert(error.message),
   );
