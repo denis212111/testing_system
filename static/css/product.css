@@ -15,6 +15,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 .brand {
+  font-weight: 800;
   font-size: 1.42rem;
   letter-spacing: -0.05em;
   min-width: 0;
@@ -112,11 +113,11 @@ summary {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-weight: 580;
+  font-weight: 600;
 }
 .workspace-nav .account-link[aria-current] {
   box-shadow: none;
-  font-weight: 680;
+  font-weight: 600;
 }
 .workspace-nav .account-link[href*="page=account"] {
   margin-top: 20px;
@@ -477,8 +478,8 @@ a.insight-entry:focus-visible {
 }
 .intro-copy h1 {
   margin: 22px 0;
-  font-size: clamp(2.7rem, 4.35vw, 4.05rem);
-  line-height: 1.03;
+  font-size: clamp(2.2rem, 3.95vw, 3.65rem);
+  line-height: 1.09;
   letter-spacing: -0.052em;
   font-weight: 750;
 }
@@ -934,7 +935,7 @@ a.insight-entry:focus-visible {
   text-align: left;
   color: var(--text);
   font-size: 0.92rem;
-  font-weight: 550;
+  font-weight: 600;
   padding: 8px 10px;
   background: transparent;
   text-decoration: none;
