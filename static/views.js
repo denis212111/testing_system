@@ -200,7 +200,7 @@ function renderWorkspace({
         }
         if (test.attempt_id) {
           html += `
-                <p class="test-result">${escape(test.score)} из ${escape(test.total)} правильных ответов</p>`;
+                <p class="test-result">${escape(test.score)} из ${escape(test.total)} правильных ответов · Оценка ${grade(test)}</p>`;
         }
         html += `
             </div>`;
@@ -393,6 +393,7 @@ function renderWorkspace({
     html += `
       </div>
       <section class="card profile-history" id="history" aria-labelledby="history-title">
+        ${progressChart(activity, escape)}
         <div class="row">
           <h2 id="history-title">История тестов</h2>
           <a href="${escape(url_for("student"))}">К тестам</a>
@@ -404,7 +405,7 @@ function renderWorkspace({
             <div class="row">
               <div>
                 <h3>${escape(item.title)}</h3>
-                <p><time datetime="${escape(item.submitted_at)}">${local_date(item.submitted_at)}</time> · ${escape(item.score)} из ${escape(item.total)}</p>
+                <p><time datetime="${escape(item.submitted_at)}">${local_date(item.submitted_at)}</time> · ${escape(item.score)} из ${escape(item.total)} · Оценка ${grade(item)}</p>
               </div>
               <a class="button secondary" href="${escape(url_for("result", { attempt_id: item.id }))}" aria-label="Разбор — ${escape(item.title)}">Разбор</a>
             </div>
@@ -816,6 +817,7 @@ function renderWorkspace({
         <p class="result-record-label">Результат теста</p>
         <h1 id="result-title">${escape(title)}</h1>
         <p>${escape(attempt.score)} из ${escape(attempt.total)} правильных ответов</p>
+        <p><strong>Оценка ${grade(attempt)}</strong> · ${gradeScale}</p>
         <p class="result-date"><time datetime="${escape(attempt.submitted_at)}">${local_date(attempt.submitted_at)}</time> · ${escape(test_timezone.key)}</p>
       </div>
       <div class="result-mark">
@@ -935,11 +937,11 @@ function renderWorkspace({
       html += `
       <div class="card table">
         <table>
-          <thead><tr><th>Студент</th><th>Баллы</th><th>Результат</th><th>Дата и время (${escape(test_timezone.key)})</th></tr></thead>
+          <thead><tr><th>Студент</th><th>Баллы</th><th>Результат</th><th>Оценка</th><th>Дата и время (${escape(test_timezone.key)})</th></tr></thead>
           <tbody>`;
       for (const attempt of attempts) {
         html += `
-            <tr><td>${escape(attempt.username)}</td><td>${escape(attempt.score)} из ${escape(attempt.total)}</td><td>${escape(percent(attempt).toLocaleString("ru"))}%</td><td>${local_date(attempt.submitted_at)}</td></tr>`;
+            <tr><td>${escape(attempt.username)}</td><td>${escape(attempt.score)} из ${escape(attempt.total)}</td><td>${escape(percent(attempt).toLocaleString("ru"))}%</td><td>${grade(attempt)}</td><td>${local_date(attempt.submitted_at)}</td></tr>`;
       }
       html += `</tbody>
         </table>

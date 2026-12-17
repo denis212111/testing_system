@@ -151,6 +151,14 @@ function context() {
       ]
     : [
         ["Пройдено тестов", activity.length],
+        [
+          "Средняя оценка",
+          activity.length
+            ? (
+                activity.reduce((sum, a) => sum + grade(a), 0) / activity.length
+              ).toLocaleString("ru", { maximumFractionDigits: 2 })
+            : "—",
+        ],
         ["Правильных ответов", sum("score") + " из " + sum("total")],
         [
           "Общий результат",

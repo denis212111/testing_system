@@ -1,6 +1,6 @@
 const workbookFiles = {
   "xl/worksheets/sheet1.xml":
-    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="30" customWidth="1" /><col min="2" max="2" width="12" customWidth="1" /><col min="3" max="3" width="12" customWidth="1" /><col min="4" max="4" width="14" customWidth="1" /><col min="5" max="5" width="33" customWidth="1" /></cols><sheetData><row r="1"><c r="A1" s="1" t="inlineStr"><is><t>Студент</t></is></c><c r="B1" s="1" t="inlineStr"><is><t>Баллы</t></is></c><c r="C1" s="1" t="inlineStr"><is><t>Всего</t></is></c><c r="D1" s="1" t="inlineStr"><is><t>Процент</t></is></c><c r="E1" s="1" t="inlineStr"><is><t>Дата и время (местное время)</t></is></c></row></sheetData><autoFilter ref="A1:E1" /></worksheet>',
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="30" customWidth="1" /><col min="2" max="2" width="12" customWidth="1" /><col min="3" max="3" width="12" customWidth="1" /><col min="4" max="4" width="14" customWidth="1" /><col min="5" max="5" width="33" customWidth="1" /><col min="6" max="6" width="12" customWidth="1" /></cols><sheetData><row r="1"><c r="A1" s="1" t="inlineStr"><is><t>Студент</t></is></c><c r="B1" s="1" t="inlineStr"><is><t>Баллы</t></is></c><c r="C1" s="1" t="inlineStr"><is><t>Всего</t></is></c><c r="D1" s="1" t="inlineStr"><is><t>Процент</t></is></c><c r="E1" s="1" t="inlineStr"><is><t>Дата и время (местное время)</t></is></c><c r="F1" s="1" t="inlineStr"><is><t>Оценка</t></is></c></row></sheetData><autoFilter ref="A1:E1" /></worksheet>',
   "xl/worksheets/sheet2.xml":
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="60" customWidth="1" /><col min="2" max="2" width="22" customWidth="1" /><col min="3" max="3" width="12" customWidth="1" /><col min="4" max="4" width="12" customWidth="1" /><col min="5" max="5" width="12" customWidth="1" /></cols><sheetData><row r="1"><c r="A1" s="1" t="inlineStr"><is><t>Вопрос</t></is></c><c r="B1" s="1" t="inlineStr"><is><t>С ответами в базе</t></is></c><c r="C1" s="1" t="inlineStr"><is><t>Верно</t></is></c><c r="D1" s="1" t="inlineStr"><is><t>Ошибки</t></is></c><c r="E1" s="1" t="inlineStr"><is><t>Пропуски</t></is></c></row></sheetData><autoFilter ref="A1:E1" /></worksheet>',
   "_rels/.rels":
@@ -22,6 +22,7 @@ function downloadSheet(t, attempts, users) {
     a.total,
     a.score / a.total,
     formatDate(a.submitted_at),
+    grade(a),
   ]);
   const questions = t.questions.map((q) => {
     const correct = attempts.filter(
@@ -69,7 +70,7 @@ function downloadSheet(t, attempts, users) {
       )
       .join("");
     files[path] = files[path]
-      .replace("A1:E1", "A1:E" + (rows.length + 1))
+      .replace("A1:E1", (index === 0 ? "A1:F" : "A1:E") + (rows.length + 1))
       .replace("</sheetData>", () => xml + "</sheetData>");
   }
   for (const path in files) files[path] = fflate.strToU8(files[path]);

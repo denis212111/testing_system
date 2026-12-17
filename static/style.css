@@ -879,3 +879,21 @@ input[type=radio] { accent-color: var(--primary); }
   from { box-shadow: 0 0 0 0 #af4a3848; }
   to { box-shadow: 0 0 0 8px #af4a3800; }
 }
+
+.trend { margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.trend p, .trend-row small { display: block; color: var(--muted); font-size: .9rem; }
+.trend p { margin: 6px 0 12px; }
+.trend-row {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) 4rem;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.trend-row:hover { color: var(--link); }
+.trend-row strong { text-align: right; font-variant-numeric: tabular-nums; }
+.trend-track { background: var(--count-bg); border-radius: 12px; overflow: hidden; }
+.trend-track span { display: block; background: var(--primary); height: 12px; border-radius: inherit; }
