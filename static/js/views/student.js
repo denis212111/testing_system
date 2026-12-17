@@ -17,10 +17,18 @@ function renderStudent(data, ui) {
     accuracy,
     url_for,
   } = data;
-  const { escape, campus_image, local_date, meter, topic_filter, student_tests } = ui;
+  const {
+    escape,
+    campus_image,
+    local_date,
+    meter,
+    topic_filter,
+    student_tests,
+  } = ui;
   let html = "";
-  if (page == "student") {
-    html += `
+  if (["student", "favorites"].includes(page)) {
+    if (page === "student") {
+      html += `
     <section class="campus-banner" aria-labelledby="student-tests-title">
       <div class="campus-banner-copy">
         <h1 id="student-tests-title">${escape(title)}</h1>
@@ -28,14 +36,16 @@ function renderStudent(data, ui) {
           <div><dt>Открыто</dt><dd>${escape(available)}</dd></div>
           <div><dt>Пройдено</dt><dd>${escape(completed_count)}</dd></div>
         </dl>`;
-    if (completed_count) {
-      html += `
+      if (completed_count) {
+        html += `
           <a class="campus-results-link" href="${escape(url_for("account"))}">Моя успеваемость <span aria-hidden="true">→</span></a>`;
-    }
-    html += `
+      }
+      html += `
       </div>
       ${campus_image()}
-    </section>
+    </section>`;
+    }
+    html += `
     ${topic_filter(topics, selected_topic)}
     <div id="test-results" data-count="${escape(tests.length)}">`;
     if (tests.length) {
@@ -65,8 +75,8 @@ function renderStudent(data, ui) {
     } else {
       html += `
         <div class="card empty-state">
-          <h2>Заданий пока нет</h2>
-          <p>Опубликованные для вас тесты появятся здесь.</p>
+          <h2>${page === "favorites" ? "Нет избранных тестов" : "Заданий пока нет"}</h2>
+          <p>${page === "favorites" ? "Нажмите звезду на карточке в разделе «Мои тесты»." : "Опубликованные для вас тесты появятся здесь."}</p>
         </div>`;
     }
     html += `
@@ -81,14 +91,14 @@ function renderStudent(data, ui) {
         <div><dt>Срок сдачи</dt><dd>${test.due_at ? local_date(test.due_at) + " (" + escape(test_timezone.key) + ")" : "Без срока"}</dd></div>
       </dl>
       <ol>
-        <li>У вас одна попытка. Она начнётся после нажатия «Начать прохождение».</li>
+        <li>Попытка ${test.used + 1} из ${test.max_attempts}. Она начнётся после нажатия «Начать прохождение».${test.shuffle ? " Порядок вопросов случайный." : ""}</li>
         <li>Выберите один вариант и нажмите «Ответить». До нажатия можно изменить выбор.</li>
         <li>Подтверждённые ответы сохраняются. Вернуться к предыдущему вопросу нельзя.</li>
         ${test.duration_minutes || test.due_at ? `<li>${test.duration_minutes ? "Отсчёт начнётся вместе с попыткой и продолжится, даже если закрыть страницу. " : ""}${test.due_at && test.duration_minutes ? "Если срок сдачи наступит раньше, тест закончится в этот момент. " : ""}Когда время истечёт, зачтутся только подтверждённые ответы.</li>` : ""}
-        <li>За верный ответ начисляется 1 балл, за ошибку или пропуск — 0. После последнего ответа вы увидите оценку и разбор.</li>
+        <li>За верный ответ начисляется 1 балл, за ошибку или пропуск — 0. После последнего ответа вы увидите оценку. Разбор откроется после последней попытки или окончания срока сдачи.</li>
       </ol>
       <p>${gradeScale}</p>
-      <button name="action" value="start">Начать прохождение</button>
+      <input type="hidden" name="attempt_no" value="${test.used + 1}"><button name="action" value="start">Начать прохождение</button>
     </form>`;
   } else if (page == "take") {
     const [question] = questions;
@@ -98,6 +108,7 @@ function renderStudent(data, ui) {
       <section class="card test-progress" aria-label="Ход тестирования">
         <div class="row"><strong>${question ? "Вопрос " + (count + 1) + " из " + total : "Все ответы сохранены"}</strong>
         ${remaining_ms != null ? '<span class="pill timer">Осталось <output id="test-timer"></output></span>' : ""}</div>
+        <small>Попытка ${test.used + 1} из ${test.max_attempts} · Осталось ответить: ${total - count}</small>
         ${meter(count, total, "Подтверждено ответов", "answer-progress")}
       </section>`;
     if (question) {
@@ -113,7 +124,7 @@ function renderStudent(data, ui) {
     html += `
     <section class="result-record" aria-labelledby="result-title">
       <div class="result-record-copy">
-        <p class="result-record-label">Результат теста</p>
+        <p class="result-record-label">Результат теста · Попытка ${attempt.attempt_no} из ${data.resultTest.max_attempts}</p>
         <h1 id="result-title">${escape(title)}</h1>
         <p>${escape(attempt.score)} из ${escape(attempt.total)} правильных ответов</p>
         <p><strong>Оценка ${grade(attempt)}</strong> · ${gradeScale}</p>
@@ -124,6 +135,14 @@ function renderStudent(data, ui) {
         <span>Точность</span>
       </div>
     </section>`;
+    if (!data.resultTest.reviewable) {
+      html += `<section class="card"><h2>Разбор пока закрыт</h2>
+      <p>Он откроется после последней попытки или окончания срока сдачи. Осталось попыток: ${data.resultTest.max_attempts - data.resultTest.used}.</p>
+      ${canStart(data.resultTest) ? `<a class="button" href="?page=take_test&amp;test_id=${attempt.test}">${mine(data.resultTest)?.submitted_at ? "Пройти ещё раз" : "Продолжить тест"}</a>` : ""}
+      </section>`;
+    }
+    if (review.some((a) => !a.is_correct))
+      html += `<div class="card row"><div><h2>Работа над ошибками</h2><p>Повторите пропущенные вопросы и неверные ответы. Оценка останется прежней.</p></div><a class="button" href="?page=practice&amp;attempt_id=${attempt.id}">Начать тренировку</a></div>`;
     if (review.length) {
       html += `
       <h2 class="section-title">Разбор ответов</h2>`;

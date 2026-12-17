@@ -1,6 +1,8 @@
 function renderWorkspace(context) {
   const display_name = context.profile.full_name || context.session.username;
-  const weeks = [0, 7, 14, 21].map((i) => context.activity_days.slice(i, i + 7));
+  const weeks = [0, 7, 14, 21].map((i) =>
+    context.activity_days.slice(i, i + 7),
+  );
   const data = { ...context, display_name, weeks };
   const ui = createComponents(data);
   const { page, title, session, profile, group_filter, url_for } = data;
@@ -54,7 +56,9 @@ function renderWorkspace(context) {
       </div>
       <a class="button secondary profile-edit" href="${escape(url_for("account_profile"))}">Редактировать профиль</a>
     </section>`;
-  } else if (!["student", "teacher", "edit", "result"].includes(page)) {
+  } else if (
+    !["student", "teacher", "edit", "result", "archive"].includes(page)
+  ) {
     html += `
     <h1>${escape(title)}</h1>`;
   }
@@ -64,6 +68,7 @@ function renderWorkspace(context) {
     case "profile":
       html += renderAccount(data, ui);
       break;
+    case "archive":
     case "teacher":
     case "groups":
       html += renderTeacher(data, ui);
@@ -71,6 +76,7 @@ function renderWorkspace(context) {
     case "edit":
       html += renderEditor(data, ui);
       break;
+    case "favorites":
     case "student":
     case "start":
     case "take":
@@ -81,6 +87,8 @@ function renderWorkspace(context) {
     case "results":
       html += renderReports(data, ui);
       break;
+    default:
+      html += renderTools(data, ui);
   }
   html += `
 </main></div>`;

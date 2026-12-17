@@ -49,7 +49,6 @@ CREATE TABLE IF NOT EXISTS attempts (
     score INTEGER NOT NULL CHECK (score >= 0),
     total INTEGER NOT NULL CHECK (total > 0 AND score <= total),
     submitted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE (student_id, test_id),
     UNIQUE (id, test_id)
 );
 CREATE TABLE IF NOT EXISTS student_answers (
@@ -87,3 +86,58 @@ CREATE TABLE IF NOT EXISTS test_runs (
     PRIMARY KEY (student_id, test_id)
 );
 CREATE INDEX IF NOT EXISTS test_runs_expiry ON test_runs(expires_at) WHERE expires_at IS NOT NULL;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_hash TEXT;
+ALTER TABLE study_groups ADD COLUMN IF NOT EXISTS invite_code TEXT
+    DEFAULT upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10)) NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS group_invites ON study_groups(invite_code);
+
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS shuffle BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS max_attempts INTEGER NOT NULL DEFAULT 1
+    CHECK (max_attempts BETWEEN 1 AND 10);
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ DEFAULT now();
+
+-- В старых базах имя ограничения могло отличаться.
+DO $$
+DECLARE old_key record;
+BEGIN
+  FOR old_key IN
+    SELECT conname FROM pg_constraint
+    WHERE conrelid='attempts'::regclass AND contype='u'
+      AND pg_get_constraintdef(oid) IN ('UNIQUE (student_id, test_id)', 'UNIQUE (test_id, student_id)')
+  LOOP
+    EXECUTE format('ALTER TABLE attempts DROP CONSTRAINT %I', old_key.conname);
+  END LOOP;
+END $$;
+ALTER TABLE attempts ADD COLUMN IF NOT EXISTS attempt_no INTEGER NOT NULL DEFAULT 1;
+CREATE UNIQUE INDEX IF NOT EXISTS attempt_numbers ON attempts(student_id, test_id, attempt_no);
+ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS attempt_no INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS question_order INTEGER[];
+ALTER TABLE attempts ADD COLUMN IF NOT EXISTS question_order INTEGER[];
+
+CREATE TABLE IF NOT EXISTS favorites (
+    student_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    test_id INTEGER REFERENCES tests(id) ON DELETE CASCADE,
+    PRIMARY KEY (student_id, test_id)
+);
+CREATE TABLE IF NOT EXISTS notification_reads (
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    event_key TEXT NOT NULL,
+    PRIMARY KEY (user_id, event_key)
+);
+CREATE TABLE IF NOT EXISTS question_bank (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    teacher_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    prompt TEXT NOT NULL,
+    labels TEXT[] NOT NULL,
+    correct INTEGER NOT NULL CHECK (correct BETWEEN 0 AND 2)
+);
+
+CREATE TABLE IF NOT EXISTS editor_drafts (
+    teacher_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    slot TEXT NOT NULL,
+    test_id INTEGER REFERENCES tests(id) ON DELETE CASCADE,
+    payload JSONB NOT NULL,
+    PRIMARY KEY (teacher_id, slot)
+);

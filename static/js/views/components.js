@@ -24,34 +24,44 @@ function createComponents(data) {
     return html;
   }
   function main_navigation(placement) {
-    let html = "";
-    html += `
-  <nav class="${escape(placement)}" aria-label="Основное меню">
-    <a class="account-link" href="${escape(url_for("index"))}"`;
-    if (
-      ["student", "teacher", "edit", "start", "take", "result"].includes(page)
-    ) {
-      html += ` aria-current="${escape(["student", "teacher"].includes(page) ? "page" : "true")}"`;
-    }
-    html += `>Мои тесты</a>`;
-    if (session.role == "teacher") {
-      html += `
-      <a class="account-link" href="${escape(url_for("groups"))}"`;
-      if (page == "groups") {
-        html += ` aria-current="page"`;
-      }
-      html += `>Группы</a>
-      <a class="account-link" href="${escape(url_for("reports"))}"`;
-      if (["reports", "results"].includes(page)) {
-        html += ` aria-current="${escape(page == "reports" ? "page" : "true")}"`;
-      }
-      html += `>Ведомости</a>`;
-    }
-    html += `
-    <a class="account-link" href="${escape(url_for("account"))}">Личный кабинет</a>
-  </nav>
-`;
-    return html;
+    const teacher = session.role === "teacher";
+    const links = [
+      [
+        "index",
+        "Мои тесты",
+        [
+          "student",
+          "teacher",
+          "edit",
+          "start",
+          "take",
+          "result",
+          "practice",
+          "preview",
+        ],
+      ],
+      ...(teacher
+        ? [
+            ["groups", "Группы"],
+            ["bank", "Банк вопросов"],
+            ["reports", "Ведомости", ["reports", "results"]],
+            ["analytics", "Аналитика"],
+            ["archive", "Архив"],
+          ]
+        : [
+            ["favorites", "Избранное"],
+            ["calendar", "Календарь"],
+            ["join", "Мои группы"],
+          ]),
+      ["account", "Личный кабинет", ["account", "profile"]],
+      ["settings", "Настройки"],
+    ];
+    return `<nav class="${escape(placement)}" aria-label="Основное меню">${links
+      .map(
+        ([route, label, pages = [route]]) =>
+          `<a class="account-link" href="${escape(url_for(route))}" ${pages.includes(page) ? 'aria-current="page"' : ""}>${label}</a>`,
+      )
+      .join("")}</nav>`;
   }
   function local_date(date) {
     let html = "";
@@ -111,31 +121,25 @@ function createComponents(data) {
     return html;
   }
   function topic_filter(topics, selected_topic) {
-    let html = "";
-    if (topics.length) {
-      html += `
-    <nav id="topic-sidebar" class="topic-sidebar card" aria-labelledby="topics-heading">
-      <h2 id="topics-heading">Темы</h2>
-      <div class="topic-links">
-        <a href="${escape(url_for(request.endpoint))}"`;
-      if (!selected_topic) {
-        html += ` aria-current="true"`;
-      }
-      html += `>Все темы</a>`;
-      for (const topic of topics) {
-        html += `
-          <a href="${escape(url_for(request.endpoint, { topic: topic }))}"`;
-        if (topic == selected_topic) {
-          html += ` aria-current="true"`;
-        }
-        html += `>${escape(topic)}</a>`;
-      }
-      html += `
-      </div>
-    </nav>
-    <div id="topic-status" class="visually-hidden" role="status"></div>`;
+    return `<div class="card catalog-tools" id="catalog-tools">
+    <div class="catalog-controls">
+      <label class="search-wrap"><span class="visually-hidden">Поиск по названию</span>
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input id="catalog-search" type="search" placeholder="Поиск по названию или теме"></label>
+      <select aria-label="Сортировка" id="catalog-sort">
+        <option value="recent">Сначала новые</option><option value="old">Сначала старые</option>
+        <option value="name">По названию</option><option value="due">Ближайший срок</option>
+      </select>
+    </div>
+    ${
+      topics.length
+        ? `<nav class="topic-links" aria-label="Темы">
+      ${["", ...topics].map((topic) => `<a data-topic="${escape(topic)}" href="${escape(url_for(request.endpoint, { topic }))}" ${topic === selected_topic ? 'aria-current="true"' : ""}>${escape(topic || "Все темы")}</a>`).join("")}
+    </nav>`
+        : ""
     }
-    return html;
+    </div>
+    <div class="card" id="no-matches" role="status" hidden>Ничего не найдено. <button type="button" class="secondary" id="reset-search">Сбросить фильтры</button></div>`;
   }
   function student_tests(items, heading, section_id) {
     let html = "";
@@ -149,16 +153,17 @@ function createComponents(data) {
       <div class="test-list">`;
       for (const test of items) {
         html += `
-          <article class="card test-card">
+          <article class="card test-card" data-test="${test.id}">
+          ${!test.archived && test.assigned ? `<button type="button" class="star" data-favorite="${test.id}" aria-pressed="${test.favorite}" aria-label="Избранное · ${escape(test.title)}" title="${test.favorite ? "Убрать из избранного" : "В избранное"}">${test.favorite ? "★" : "☆"}</button>` : ""}
             <div class="test-card-copy">`;
         if (test.topic) {
           html += `<span class="pill topic-label">${escape(test.topic)}</span>`;
         }
         html += `
               <h3>${escape(test.title)}</h3>`;
-        if (test.group_name || test.due_at || test.duration_minutes) {
+        {
           html += `
-                <ul class="test-meta">`;
+                <ul class="test-meta"><li>Вопросов: ${test.question_count} · Попытки: ${test.used}/${test.max_attempts}</li>`;
           if (test.group_name) {
             html += `<li>Группа ${escape(test.group_name)}</li>`;
           }
@@ -177,12 +182,13 @@ function createComponents(data) {
         }
         html += `
             </div>`;
-        if (test.attempt_id || !test.closed) {
+        if (test.attempt_id || test.started || test.canStart) {
           html += `
               <div class="test-card-action">`;
           if (test.attempt_id) {
             html += `
-                  <a class="button secondary" href="${escape(url_for("result", { attempt_id: test.attempt_id }))}">Посмотреть результат</a>`;
+                  <a class="button secondary" href="${escape(url_for("result", { attempt_id: test.attempt_id }))}">Посмотреть результат</a>
+                  ${test.canStart ? `<a class="button" href="${escape(url_for("take_test", { test_id: test.id }))}">Пройти ещё раз</a>` : ""}`;
           } else if (test.started) {
             html += `
                   <a class="button" href="${escape(url_for("take_test", { test_id: test.id }))}">Продолжить тест</a>`;
@@ -203,5 +209,15 @@ function createComponents(data) {
     return html;
   }
 
-  return { escape, campus_image, main_navigation, local_date, avatar, meter, question_fields, topic_filter, student_tests };
+  return {
+    escape,
+    campus_image,
+    main_navigation,
+    local_date,
+    avatar,
+    meter,
+    question_fields,
+    topic_filter,
+    student_tests,
+  };
 }

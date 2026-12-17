@@ -1,9 +1,14 @@
+const notifications = require("../database/notifications");
+const { issueCode, recover } = require("./recovery");
 const router = require("express").Router();
-const { transaction, hash, matches } = require("../database/db");
+const { pool, transaction, hash, matches } = require("../database/db");
 const state = require("../database/state");
 const teacherAction = require("../database/teacher");
 const { studentAction, check } = require("../database/runs");
-const html = require("node:fs").readFileSync(__dirname + "/../index.html", "utf8");
+const html = require("node:fs").readFileSync(
+  __dirname + "/../index.html",
+  "utf8",
+);
 
 async function current(sql, req) {
   if (!req.session.uid) return;
@@ -14,7 +19,33 @@ async function current(sql, req) {
   );
   return user;
 }
-router.get(["/", "/index.html"], async (req, res) => {
+const pages = new Set([
+  "index",
+  "teacher",
+  "student",
+  "register",
+  "login",
+  "recover",
+  "account_profile",
+  "account",
+  "settings",
+  "groups",
+  "reports",
+  "archive",
+  "bank",
+  "analytics",
+  "preview",
+  "edit_test",
+  "results",
+  "calendar",
+  "join",
+  "favorites",
+  "practice",
+  "take_test",
+  "result",
+]);
+router.get(["/", "/index.html"], async (req, res, next) => {
+  if (req.query.page && !pages.has(req.query.page)) return next();
   const data = await transaction(async (sql) => {
     const user = await current(sql, req);
     return user
@@ -34,11 +65,36 @@ router.get(["/", "/index.html"], async (req, res) => {
 router.get("/templates/page.html", (req, res) =>
   res.redirect("/" + req.url.slice(req.path.length)),
 );
+router.get("/api/notifications", async (req, res) => {
+  const items = await transaction(async (sql) => {
+    const user = await current(sql, req);
+    if (!user) return null;
+    return notifications(sql, user);
+  });
+  if (!items) return res.status(401).json({ error: "Войдите заново" });
+  res.json(items);
+});
 router.post("/api/:action", async (req, res) => {
   const action = req.params.action,
     f = req.body;
   if (action === "logout") return req.session.destroy(() => res.json({}));
+  if (["recover", "join", "recovery_code"].includes(action)) {
+    const { rows } = await pool.query(
+      `INSERT INTO auth_limits(scope,subject,attempts,expires_at)
+      VALUES($1,$2,1,now()+interval '10 minutes')
+      ON CONFLICT(scope,subject) DO UPDATE SET
+      attempts=CASE WHEN auth_limits.expires_at<=now() THEN 1 ELSE auth_limits.attempts+1 END,
+      expires_at=CASE WHEN auth_limits.expires_at<=now() THEN excluded.expires_at ELSE auth_limits.expires_at END
+      RETURNING attempts`,
+      [action, String(req.session.uid || req.ip)],
+    );
+    if (rows[0].attempts > 20)
+      return res
+        .status(429)
+        .json({ error: "Слишком много запросов. Повторите через 10 минут." });
+  }
   const result = await transaction(async (sql) => {
+    if (action === "recover") return recover(sql, f);
     if (action === "register" || action === "login") {
       const name = f.username?.trim();
       check(
@@ -73,6 +129,20 @@ router.post("/api/:action", async (req, res) => {
     }
     const user = await current(sql, req);
     check(user, "Войдите заново");
+    if (action === "recovery_code") return issueCode(sql, user, f);
+    if (action === "read") {
+      check(Array.isArray(f.keys) && f.keys.length <= 50);
+      const items = await notifications(sql, user);
+      const keys = items
+        .map((e) => e.key)
+        .filter((key) => f.keys.includes(key));
+      await sql(
+        "INSERT INTO notification_reads(user_id,event_key) SELECT $1,unnest($2::text[]) ON CONFLICT DO NOTHING",
+        user.id,
+        keys,
+      );
+      return;
+    }
     if (action === "change_password") {
       const [row] = await sql(
         "SELECT password_hash FROM users WHERE id=$1 FOR UPDATE",
@@ -89,7 +159,7 @@ router.post("/api/:action", async (req, res) => {
         "Проверьте новый пароль",
       );
       const [updated] = await sql(
-        "UPDATE users SET password_hash=$2,session_version=session_version+1 WHERE id=$1 RETURNING id,session_version",
+        "UPDATE users SET recovery_hash=NULL,password_hash=$2,session_version=session_version+1 WHERE id=$1 RETURNING id,session_version",
         user.id,
         await hash(f.new_password),
       );

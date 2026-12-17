@@ -12,11 +12,11 @@ function renderTeacher(data, ui) {
   } = data;
   const { escape, topic_filter } = ui;
   let html = "";
-  if (page == "teacher") {
+  if (["teacher", "archive"].includes(page)) {
     html += `
     <div class="workspace-heading">
       <h1>${escape(title)}</h1>
-      <a class="button" href="#new-test">Создать тест</a>
+      ${page === "teacher" ? '<a class="button" href="#new-test">Создать тест</a>' : ""}
     </div>
     ${topic_filter(topics, selected_topic)}
     <section id="test-results" aria-label="Список тестов" data-count="${escape(tests.length)}">`;
@@ -41,7 +41,7 @@ function renderTeacher(data, ui) {
               <tbody>`;
         for (const test of items) {
           html += `
-                  <tr>
+                  <tr data-test="${test.id}">
                     <th scope="row">`;
           if (published) {
             html += `
@@ -54,17 +54,20 @@ function renderTeacher(data, ui) {
             html += `<small class="test-table-topic">${escape(test.topic)}</small>`;
           }
           html += `
+                      <small class="test-table-topic">${escape(test.group_name || "Все студенты")} · Вопросов: ${test.question_count}${test.due_at ? " · До " + ui.local_date(test.due_at) : ""}</small>
                     </th>
-                    <td>`;
+                    <td><div class="table-actions">`;
           if (published) {
             html += `
                         <a class="button secondary" href="${escape(url_for("results", { test_id: test.id }))}">Ведомость</a>`;
           } else {
             html += `
-                        <a class="button secondary" href="${escape(url_for("edit_test", { test_id: test.id }))}">Редактировать</a>`;
+                        <a class="button secondary" href="${escape(url_for("edit_test", { test_id: test.id }))}">${test.archived ? "Открыть" : "Редактировать"}</a>`;
           }
           html += `
-                    </td>
+                    <button class="secondary" data-task="copy" data-id="${test.id}">Копировать</button>
+                    <button class="secondary" data-task="${test.archived ? "restore" : "archive"}" data-id="${test.id}">${test.archived ? "Вернуть" : "В архив"}</button>
+                    </div></td>
                   </tr>`;
         }
         html += `
@@ -78,8 +81,9 @@ function renderTeacher(data, ui) {
         </section>`;
     }
     html += `
-    </section>
-    <form id="new-test" class="card fields workspace-form" method="post">
+    </section>`;
+    if (page === "teacher")
+      html += `<form id="new-test" class="card fields workspace-form" method="post">
 
       <h2>Новый тест</h2>
       <label>Название <input name="title" maxlength="120" required></label>
@@ -96,7 +100,10 @@ function renderTeacher(data, ui) {
     for (const group of groups) {
       html += `
       <article class="card">
-        <div class="row"><h2>${escape(group.name)}</h2><span class="pill">Студентов: ${escape(group.members.length)}</span></div>`;
+        <div class="row"><h2>${escape(group.name)}</h2><span class="pill">Студентов: ${escape(group.members.length)}</span></div>
+        <div class="invite actions"><span>Код приглашения</span><strong>${escape(group.invite_code)}</strong>
+        <button type="button" class="secondary" data-clipboard="${escape(group.invite_code)}">Скопировать</button>
+        <button type="button" class="secondary" data-task="rotate" data-id="${group.id}">Сменить код</button></div>`;
       if (students.length) {
         html += `
           <details>

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Зачёт</title>
     <link rel="stylesheet" href="static/css/style.css" />
+    <link rel="stylesheet" href="static/css/workspace.css" />
     <script src="static/js/theme.js"></script>
 
     <script defer src="static/vendor/fflate.js"></script>
@@ -17,8 +18,15 @@
     <script defer src="static/js/views/editor.js"></script>
     <script defer src="static/js/views/student.js"></script>
     <script defer src="static/js/views/reports.js"></script>
+    <script defer src="static/js/views/tools.js"></script>
     <script defer src="static/js/views/layout.js"></script>
     <script defer src="static/js/app.js"></script>
+    <script defer src="static/js/forms.js"></script>
+    <script defer src="static/js/import.js"></script>
+    <script defer src="static/js/workspace.js"></script>
+    <script defer src="static/js/catalog.js"></script>
+    <script defer src="static/js/training.js"></script>
+    <script defer src="static/js/drafts.js"></script>
     <script defer src="static/js/meters.js"></script>
     <script defer src="static/js/test.js"></script>
   </head>
@@ -81,11 +89,54 @@
           /></label>
           <button>Войти</button>
         </form>
+        <p class="auth-switch"><a href="?page=recover">Забыли пароль?</a></p>
         <p class="auth-switch">
           Впервые здесь? <a href="?page=register">Зарегистрироваться</a>
         </p>
       </main>
     </div>
+    <template id="recover">
+      <h1>Восстановление доступа</h1>
+      <p>
+        Понадобится одноразовый код, который вы сохранили в настройках аккаунта.
+      </p>
+      <form class="fields" method="post">
+        <label
+          >Логин<input
+            name="username"
+            maxlength="80"
+            autocomplete="username"
+            required
+        /></label>
+        <label
+          >Резервный код<input
+            name="code"
+            maxlength="50"
+            autocomplete="one-time-code"
+            required
+        /></label>
+        <label
+          >Новый пароль<input
+            name="new_password"
+            type="password"
+            minlength="8"
+            maxlength="128"
+            autocomplete="new-password"
+            required
+        /></label>
+        <label
+          >Повторите пароль<input
+            name="confirm_password"
+            type="password"
+            minlength="8"
+            maxlength="128"
+            autocomplete="new-password"
+            required
+        /></label>
+        <button>Изменить пароль</button>
+      </form>
+      <p class="auth-switch"><a href="?page=login">Вернуться ко входу</a></p>
+    </template>
     <template id="register"
       ><h1>Регистрация</h1>
       <form class="fields" method="post">

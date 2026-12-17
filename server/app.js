@@ -27,18 +27,38 @@ app.use(
   }),
 );
 app.use(routes);
+function errorPage(res, status) {
+  const missing = status === 404;
+  res.status(status).type("html").send(`<!doctype html>
+  <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${status} · Зачёт</title><link rel="stylesheet" href="/static/css/style.css">
+  <script src="/static/js/theme.js"></script></head><body>
+  <main class="login"><section class="card"><span class="pill">Зачёт · ${status}</span>
+  <h1>${missing ? "Страница не найдена" : "Сервис временно недоступен"}</h1>
+  <p>${missing ? "Проверьте адрес или вернитесь к своим тестам." : "Повторите запрос позже. Если ошибка останется, проверьте подключение к базе данных."}</p>
+  <a class="button" href="/">На главную</a></section></main></body></html>`);
+}
+app.use((req, res) =>
+  req.path.startsWith("/api/")
+    ? res.status(404).json({ error: "Адрес не найден" })
+    : errorPage(res, 404),
+);
 app.use((error, req, res, next) => {
+  if (req.method === "GET" && !req.path.startsWith("/api/")) {
+    console.error(error.code || error.name);
+    return errorPage(res, 500);
+  }
+  if (error.status === 413)
+    return res.status(413).json({ error: "Слишком большой объём данных" });
   if (!error.status) console.error(error.code || error.name);
-  res
-    .status(error.status || 500)
-    .json({
-      error:
-        error.status === 400
-          ? error.message
-          : error.code === "23505"
-            ? "Такое имя уже занято"
-            : "Ошибка сервера. Проверьте подключение к PostgreSQL.",
-    });
+  res.status(error.status || 500).json({
+    error:
+      error.status === 400
+        ? error.message
+        : error.code === "23505"
+          ? "Такое имя уже занято"
+          : "Ошибка сервера. Проверьте подключение к PostgreSQL.",
+  });
 });
 
 module.exports = app;

@@ -45,7 +45,7 @@ function renderReports(data, ui) {
           <thead role="rowgroup">
             <tr role="row">
               <th role="columnheader" scope="col">Тест</th>
-              <th role="columnheader" scope="col">Завершили</th>
+              <th role="columnheader" scope="col">Попытки</th>
               <th role="columnheader" scope="col">Средний результат</th>
               <th role="columnheader" scope="col">Действия</th>
             </tr>
@@ -56,7 +56,7 @@ function renderReports(data, ui) {
         html += `
               <tr role="row">
                 <th role="rowheader" scope="row">
-                  ${escape(test.title)}
+                  ${escape(test.title)}${test.archived ? " · Архив" : ""}
                   <small class="test-table-topic">`;
         html += escape(test.group_name || "Без группы");
         if (test.topic) {
@@ -66,7 +66,7 @@ function renderReports(data, ui) {
         html += `</small>
                 </th>
                 <td role="cell">
-                  <span class="report-mobile-label" aria-hidden="true">Завершили</span>
+                  <span class="report-mobile-label" aria-hidden="true">Попытки</span>
                   ${escape(result ? result.submitted : 0)}
                 </td>
                 <td role="cell">
@@ -99,11 +99,11 @@ function renderReports(data, ui) {
       html += `
       <div class="card table">
         <table>
-          <thead><tr><th>Студент</th><th>Баллы</th><th>Результат</th><th>Оценка</th><th>Дата и время (${escape(test_timezone.key)})</th></tr></thead>
+          <thead><tr><th>Студент</th><th>Попытка</th><th>Баллы</th><th>Результат</th><th>Оценка</th><th>Дата и время (${escape(test_timezone.key)})</th></tr></thead>
           <tbody>`;
       for (const attempt of attempts) {
         html += `
-            <tr><td>${escape(attempt.username)}</td><td>${escape(attempt.score)} из ${escape(attempt.total)}</td><td>${escape(percent(attempt).toLocaleString("ru"))}%</td><td>${grade(attempt)}</td><td>${local_date(attempt.submitted_at)}</td></tr>`;
+            <tr><td>${escape(attempt.username)}</td><td>${attempt.attempt_no}</td><td>${escape(attempt.score)} из ${escape(attempt.total)}</td><td>${escape(percent(attempt).toLocaleString("ru"))}%</td><td>${grade(attempt)}</td><td>${local_date(attempt.submitted_at)}</td></tr>`;
       }
       html += `</tbody>
         </table>

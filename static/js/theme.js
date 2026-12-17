@@ -2,6 +2,8 @@ const themeKey = "theme";
 const pageRoot = document.documentElement;
 
 try {
+  for (const name of ["layout", "font", "motion"])
+    pageRoot.dataset[name] = localStorage.getItem("zachet." + name) || "";
   if (localStorage.getItem(themeKey) === "dark") {
     pageRoot.dataset.theme = "dark";
   }
@@ -11,7 +13,11 @@ try {
 
 document.addEventListener("DOMContentLoaded", () => {
   const toggle = document.querySelector(".theme-toggle");
-  toggle.setAttribute("aria-pressed", String(pageRoot.dataset.theme === "dark"));
+  if (!toggle) return;
+  toggle.setAttribute(
+    "aria-pressed",
+    String(pageRoot.dataset.theme === "dark"),
+  );
   toggle.hidden = false;
 
   toggle.addEventListener("click", () => {

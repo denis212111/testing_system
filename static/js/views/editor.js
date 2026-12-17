@@ -1,14 +1,8 @@
 function renderEditor(data, ui) {
-  const {
-    title,
-    test_timezone,
-    groups,
-    assigned,
-    test,
-    questions,
-    url_for,
-  } = data;
+  const { title, test_timezone, groups, assigned, test, questions, url_for } =
+    data;
   const { escape, local_date, question_fields } = ui;
+  const editable = !test.archived && !test.published;
   let html = "";
   html += `
     <div class="workspace-heading">
@@ -20,20 +14,25 @@ function renderEditor(data, ui) {
   if (test.published) {
     html += `
           <a class="button" href="${escape(url_for("results", { test_id: test.id }))}">Открыть ведомость</a>`;
-  } else {
+  } else if (editable) {
     html += `
           <a class="button" href="#new-question">Добавить вопрос</a>`;
   }
   html += `
+      ${questions.length ? `<a class="button secondary" href="?page=preview&amp;test_id=${test.id}">Предпросмотр</a>` : ""}
+      <button class="secondary" data-task="copy" data-id="${test.id}">Копировать</button>
       </div>
-    </div>
-    <form class="card topic-edit" method="post">
+    </div>`;
+  if (test.archived)
+    html += `<div class="card row">Тест в архиве <button data-task="restore" data-id="${test.id}">Вернуть из архива</button></div>`;
+  else
+    html += `<form class="card topic-edit" method="post">
 
       <label for="test-topic">Тема</label>
       <input id="test-topic" name="topic" maxlength="60" value="${escape(test.topic || "")}" placeholder="Без темы">
       <button class="secondary" name="action" value="topic">Сохранить тему</button>
     </form>`;
-  if (test.published) {
+  if (!editable) {
     html += `
       <div class="card test-info">
         <div><strong>Доступ</strong><p>`;
@@ -44,6 +43,7 @@ function renderEditor(data, ui) {
       html += `Все студенты`;
     }
     html += `</p></div>
+        <div><strong>Попытки</strong><p>${test.max_attempts} · ${test.shuffle ? "Случайный порядок" : "По порядку"}</p></div>
         <div><strong>Лимит</strong><p>${escape(test.duration_minutes ? test.duration_minutes + " мин" : "Без ограничения")}</p></div>
         <div><strong>Срок сдачи</strong><p>${escape(test.due_at ? local_date(test.due_at) : "Без срока")}</p></div>
       </div>`;
@@ -74,6 +74,7 @@ function renderEditor(data, ui) {
     html += `
             </select>
           </label>
+          <label>Количество попыток<input name="max_attempts" type="number" min="1" max="10" value="${test.max_attempts}" required></label>
           <label>Лимит, минуты
             <input name="duration_minutes" type="number" min="1" max="180" placeholder="Без ограничения" value="${escape(test.duration_minutes || "")}">
           </label>
@@ -81,9 +82,21 @@ function renderEditor(data, ui) {
             <input name="due_at" type="datetime-local" value="${escape(test.due_at ? new Date(Date.parse(test.due_at) - new Date(test.due_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "")}">
           </label>
         </div>
+        <label class="inline-field"><input type="checkbox" name="shuffle" ${test.shuffle ? "checked" : ""}> Перемешивать вопросы для каждой попытки</label>
         <button class="secondary" name="action" value="settings">Сохранить условия</button>
       </form>
-      </details>`;
+      </details>
+      <div class="card">
+        <div class="row"><h2>Добавить готовые вопросы</h2><a href="?page=bank&amp;test_id=${test.id}">Открыть банк вопросов →</a></div>
+        <details><summary>Импорт из Excel</summary>
+          <p>Первые пять столбцов — вопрос, три варианта ответа и номер верного варианта от 1 до 3. Оставьте заголовки в первой строке.</p>
+          <button type="button" class="secondary" id="template-download">Скачать шаблон .xlsx</button>
+          <form id="import-file" class="fields" method="post">
+            <label>Файл .xlsx, до 2 МБ и 100 вопросов<input type="file" name="file" accept=".xlsx" required></label>
+            <button>Загрузить вопросы</button>
+          </form>
+        </details>
+      </div>`;
   }
   html += `
     <div class="section-bar">
@@ -106,8 +119,9 @@ function renderEditor(data, ui) {
             </li>`;
     }
     html += `
-        </ul>`;
-    if (!test.published) {
+        </ul>
+        <button type="button" class="secondary" data-task="save_bank" data-id="${question.id}">Сохранить в банк</button>`;
+    if (editable) {
       html += `
           <details>
             <summary>Редактировать вопрос</summary>
@@ -129,7 +143,7 @@ function renderEditor(data, ui) {
     html += `
       <p class="card empty-state">Добавьте первый вопрос, чтобы опубликовать тест.</p>`;
   }
-  if (!test.published) {
+  if (editable) {
     html += `
       <form id="new-question" class="card fields workspace-form" method="post">
         <h2>Новый вопрос</h2>${question_fields()}

@@ -23,14 +23,16 @@ const find = (list, id) => list.find((x) => x.id === id);
 const visible = db.tests.filter(
   (t) =>
     teacher ||
-    (t.published &&
-      (!t.group_id || find(db.groups, t.group_id)?.members.includes(user?.id))),
+    (t.assigned && !t.archived) ||
+    db.runs.some((a) => a.test === t.id && !a.submitted_at),
 );
 const test = find(visible, params.get("test_id"));
 const mine = (t) =>
   db.runs.find((a) => a.student === user?.id && a.test === t.id);
 const run = test && mine(test);
-const closed = (t) => t.due_at && Date.parse(t.due_at) <= Date.now();
+const closed = (t) => !!t.overdue;
+const canStart = (t) =>
+  t.assigned && !t.archived && !closed(t) && t.used < t.max_attempts;
 function url_for(route, opts = {}) {
   if (route === "account_avatar") return user.avatar;
   const query = new URLSearchParams({ page: route });
@@ -53,22 +55,47 @@ const attempt = db.runs.find(
 );
 function route() {
   const p = params.get("page");
-  if (!user) return p === "register" ? p : "login";
+  if (!user) return ["register", "recover"].includes(p) ? p : "login";
   if (p === "account_profile") return "profile";
-  if (p === "account") return p;
+  if (["account", "settings"].includes(p)) return p;
   if (teacher) {
-    if (["groups", "reports"].includes(p)) return p;
+    if (["groups", "reports", "archive", "bank", "analytics"].includes(p))
+      return p;
+    if (test && p === "preview" && test.questions.length) return p;
     if (test && p === "edit_test") return "edit";
     if (test?.published && p === "results") return p;
   } else {
-    if (["result", "take_test"].includes(p) && attempt) return "result";
-    if (test && p === "take_test" && !closed(test) && !run?.submitted_at)
-      return run ? "take" : "start";
+    if (["calendar", "join", "favorites"].includes(p)) return p;
+    if (
+      p === "practice" &&
+      attempt &&
+      find(db.tests, attempt.test)?.reviewable &&
+      attempt.score < attempt.total
+    )
+      return p;
+    if (test && p === "take_test") {
+      if (run && !run.submitted_at) return "take";
+      if (attempt && params.get("expired") === String(attempt.attempt_no))
+        return "result";
+      if (canStart(test)) return "start";
+    }
+    if (["result", "take_test", "practice"].includes(p) && attempt)
+      return "result";
   }
   return user.role;
 }
 const page = route();
 const titles = {
+  recover: "Восстановление пароля",
+  settings: "Настройки",
+  calendar: "Календарь заданий",
+  join: "Мои группы",
+  favorites: "Избранное",
+  archive: "Архив тестов",
+  bank: "Банк вопросов",
+  analytics: "Аналитика групп",
+  preview: "Предпросмотр",
+  practice: "Работа над ошибками",
   login: "Вход",
   register: "Регистрация",
   account: "Личный кабинет",
@@ -115,7 +142,8 @@ function context() {
       group_name: find(db.groups, t.group_id)?.name,
       attempt_count: attemptsFor(t).length,
       closed: closed(t),
-      started: !!a,
+      started: !!a && !a.submitted_at,
+      canStart: canStart(t),
       attempt_id: a?.submitted_at && a.id,
       score: a?.score,
       total: a?.total,
@@ -125,7 +153,13 @@ function context() {
     page === "reports"
       ? t.published &&
         (!group_filter || (t.group_id || "ungrouped") === group_filter)
-      : !selected_topic || t.topic === selected_topic,
+      : page === "archive"
+        ? t.archived
+        : page === "favorites"
+          ? t.favorite
+          : page === "teacher"
+            ? !t.archived
+            : true,
   );
   const stats = {};
   for (const t of tests) {
@@ -153,7 +187,7 @@ function context() {
         ["Попыток студентов", sum("attempt_count")],
       ]
     : [
-        ["Пройдено тестов", activity.length],
+        ["Завершено попыток", activity.length],
         [
           "Средняя оценка",
           activity.length
@@ -190,10 +224,17 @@ function context() {
       wrong: attempts.length - correct - skipped,
     };
   });
-  const review = attempt
-    ? find(db.tests, attempt.test).questions.map((q) => {
+  const resultTest = attempt && find(db.tests, attempt.test);
+  const review = resultTest?.reviewable
+    ? (attempt.question_order
+        ? attempt.question_order
+            .map((id) => find(resultTest.questions, String(id)))
+            .filter(Boolean)
+        : resultTest.questions
+      ).map((q) => {
         const chosen = find(q.options, attempt.answers[q.id]);
         return {
+          question: q,
           prompt: q.prompt,
           is_correct: chosen?.correct,
           selected_label: chosen?.label ?? null,
@@ -204,6 +245,9 @@ function context() {
   return {
     page,
     title,
+    all,
+    resultTest,
+    bank: db.bank,
     url_for,
     formatDate,
     request: { endpoint: page },
@@ -224,14 +268,14 @@ function context() {
       [false, "Черновики", "draft-tests"],
       [true, "Опубликованные", "published-tests"],
     ],
-    topics: [...new Set(all.map((t) => t.topic).filter(Boolean))],
+    topics: [...new Set(tests.map((t) => t.topic).filter(Boolean))],
     selected_topic,
     group_filter,
     tests,
     test,
     questions,
-    available: all.filter((t) => !t.closed && !t.attempt_id).length,
-    completed_count: activity.length,
+    available: all.filter(canStart).length,
+    completed_count: new Set(activity.map((a) => a.test)).size,
     remaining_ms: run?.end ? run.end - Date.now() : null,
     selections: run?.answers || {},
     attempt,
@@ -245,23 +289,23 @@ function context() {
     ...calendar(),
   };
 }
+const workspace = user && context();
 if (user) {
   document.body.className = "signed-in-workspace " + user.role + "-workspace";
   if (page === "student") document.body.classList.add("workspace-page");
   if (page === "result") document.body.classList.add("result-page");
   document.querySelector("#logout").hidden = false;
-  document.querySelector(".auth-layout").outerHTML = renderWorkspace(context());
+  document.querySelector(".auth-layout").outerHTML = renderWorkspace(workspace);
 } else {
   document.querySelector("#logout").remove();
-  if (page === "register") {
+  if (["register", "recover"].includes(page)) {
     document
       .querySelector("main")
-      .replaceChildren(
-        document.querySelector("#register").content.cloneNode(true),
-      );
+      .replaceChildren(document.getElementById(page).content.cloneNode(true));
   }
 }
 document.querySelector("#register").remove();
+document.querySelector("#recover").remove();
 document.title = title + " · Зачёт";
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();
@@ -280,6 +324,7 @@ document.addEventListener("click", (e) => {
 async function api(action, body) {
   const response = await fetch("/api/" + action, {
     method: "POST",
+    keepalive: action === "draft",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -291,73 +336,3 @@ async function api(action, body) {
 function check(ok, message) {
   if (!ok) throw Error(message);
 }
-async function submitForm(form, action) {
-  const fields = new FormData(form);
-  const f = Object.fromEntries(fields);
-  // Кнопка с name="action" может перекрывать свойство form.action.
-  const target = new URL(
-    form.getAttribute("action") || location.href,
-    document.baseURI,
-  ).searchParams;
-  const endpoint = target.get("page");
-
-  if (endpoint === "logout") {
-    await api("logout", {});
-    return go("login");
-  }
-  if (!user) {
-    await api(page, f);
-    return go("index");
-  }
-  if (page === "reports") return go("reports", { group: f.group });
-  if (page === "profile") {
-    if (endpoint === "account_profile") {
-      let avatar = f.remove_avatar ? "" : user.avatar;
-      if (f.avatar?.size) {
-        check(
-          f.avatar.size <= 2097152 &&
-            /^image\/(jpeg|png|webp)$/.test(f.avatar.type),
-          "Выберите JPG, PNG или WebP до 2 МБ",
-        );
-        const img = await createImageBitmap(f.avatar);
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 256;
-        const side = Math.min(img.width, img.height);
-        canvas
-          .getContext("2d")
-          .drawImage(
-            img,
-            (img.width - side) / 2,
-            (img.height - side) / 2,
-            side,
-            side,
-            0,
-            0,
-            256,
-            256,
-          );
-        avatar = canvas.toDataURL("image/jpeg");
-      }
-
-      f.avatar = avatar;
-    }
-    await api(endpoint, f);
-    return go("account");
-  }
-  f.test_id = target.get("test_id") || test?.id;
-  f.student_id = fields.getAll("student_id");
-  f.option = fields.getAll("option");
-  if (f.due_at) f.due_at = new Date(f.due_at).toISOString();
-  const result = await api(page === "teacher" ? "new" : action, f);
-  if (result.attempt_id) return go("result", result);
-  if (result.test_id) return go("edit_test", result);
-  if (action === "start") return go("take_test", { test_id: f.test_id });
-  location.reload();
-}
-document.addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (event.target.id === "test-form") return;
-  submitForm(event.target, event.submitter?.value).catch((error) =>
-    alert(error.message),
-  );
-});

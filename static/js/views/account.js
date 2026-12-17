@@ -47,7 +47,7 @@ function renderAccount(data, ui) {
         <label>Текущий пароль <input name="current_password" type="password" autocomplete="current-password" required></label>
         <label>Новый пароль <input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
         <label>Повторите новый пароль <input name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
-        <button>Изменить пароль</button>
+        <small>При смене пароля старый резервный код перестанет действовать. <a href="?page=settings">Настройки восстановления</a></small><button>Изменить пароль</button>
       </form>
     </section>`;
   } else if (page == "account" && session.role == "student") {
@@ -136,7 +136,7 @@ function renderAccount(data, ui) {
             <div class="row">
               <div>
                 <h3>${escape(item.title)}</h3>
-                <p><time datetime="${escape(item.submitted_at)}">${local_date(item.submitted_at)}</time> · ${escape(item.score)} из ${escape(item.total)} · Оценка ${grade(item)}</p>
+                <p><time datetime="${escape(item.submitted_at)}">${local_date(item.submitted_at)}</time> · ${escape(item.score)} из ${escape(item.total)} · Попытка ${item.attempt_no} · Оценка ${grade(item)}</p>
               </div>
               <a class="button secondary" href="${escape(url_for("result", { attempt_id: item.id }))}" aria-label="Разбор — ${escape(item.title)}">Разбор</a>
             </div>
@@ -169,14 +169,14 @@ function renderAccount(data, ui) {
         <article class="card row">
           <div>
             <h3>${escape(item.title)}</h3>
-            <p>${escape(item.published ? "Попыток: " + item.attempt_count : "Черновик")}</p>
+            <p>${escape(item.archived ? "В архиве" : item.published ? "Попыток: " + item.attempt_count : "Черновик")}</p>
           </div>`;
       if (item.published) {
         html += `
             <a class="button secondary" href="${escape(url_for("results", { test_id: item.id }))}">Ведомость</a>`;
       } else {
         html += `
-            <a class="button secondary" href="${escape(url_for("edit_test", { test_id: item.id }))}">Редактировать</a>`;
+            <a class="button secondary" href="${escape(url_for("edit_test", { test_id: item.id }))}">${item.archived ? "Открыть" : "Редактировать"}</a>`;
       }
       html += `
         </article>`;

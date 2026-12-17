@@ -21,6 +21,7 @@ if (page === "take") {
     try {
       const result = await api("answer", {
         test_id: test.id,
+        attempt_no: run.attempt_no,
         question_id: question?.id,
         option_id: selected?.value,
       });
@@ -43,7 +44,9 @@ if (page === "take") {
       if (!left && !sending) {
         button.disabled = true;
         status.textContent = "Время истекло. Подводим итоги…";
-        location.reload();
+        location.replace(
+          url_for("take_test", { test_id: test.id, expired: run.attempt_no }),
+        );
       } else setTimeout(tick, 250);
     }
     tick();
