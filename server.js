@@ -21,10 +21,17 @@ async function start() {
   app.listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + port));
 }
 start().catch(async (error) => {
-  console.error(
-    "Не удалось запустить Зачёт. Проверьте PostgreSQL и npm run init-db.",
-    error.message,
-  );
+  if (error.code === "ENOENT" && error.address === "/tmp/.s.PGSQL.5432") {
+    console.error("Сокет PostgreSQL не найден. Проверьте, запущена ли база данных.");
+    if (require("node:fs").existsSync("/opt/homebrew/var/postgresql@18/PG_VERSION")) {
+      console.error("Для запуска локальной PostgreSQL 18 выполните команду");
+      console.error("pg_ctl -D /opt/homebrew/var/postgresql@18 -l /opt/homebrew/var/log/postgresql@18.log start");
+    }
+    console.error("Если база уже запущена, проверьте PGHOST и PGPORT. Затем повторите npm start.");
+  } else {
+    console.error("Не удалось запустить Зачёт.", error.message);
+    if (error.code === "42P01") console.error("Проверьте схему базы командой npm run init-db.");
+  }
   await pool.end();
   process.exitCode = 1;
 });
