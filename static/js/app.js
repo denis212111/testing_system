@@ -215,7 +215,7 @@ function context() {
       .map((s) => s[0])
       .join("")
       .slice(0, 2),
-    campus: "static/campus-notebook.webp",
+    campus: "static/images/campus-notebook.webp",
     test_timezone: { key: Intl.DateTimeFormat().resolvedOptions().timeZone },
     groups: db.groups,
     assigned: db.groups.filter((g) => g.id === test?.group_id),
