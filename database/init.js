@@ -28,4 +28,5 @@ transaction(async (sql) => {
       }
   }
   await require("./demo-activity")(sql);
+  await require("./demo-assessments")(sql);
 }).finally(() => pool.end());

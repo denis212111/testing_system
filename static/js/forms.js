@@ -13,7 +13,8 @@ async function submitForm(form, action) {
     await api("logout", {});
     try {
       for (const key of Object.keys(sessionStorage))
-        if (key.startsWith("zachet.draft.")) sessionStorage.removeItem(key);
+        if (key.startsWith("zachet.draft.") || key.startsWith("zachet.run."))
+          sessionStorage.removeItem(key);
     } catch {}
     return go("login");
   }
@@ -32,6 +33,7 @@ async function submitForm(form, action) {
       if (f.file.size) f.logo = await resizeLogo(f.file);
       delete f.file;
     }
+    if (f.until_at) f.until_at = new Date(f.until_at).toISOString();
     const result = await api(command, f);
     if (command === "version")
       return finish("Версия восстановлена в черновик", "edit_test", result);
@@ -103,6 +105,15 @@ async function submitForm(form, action) {
   f.test_id = target.get("test_id") || test?.id;
   f.student_id = fields.getAll("student_id");
   f.option = fields.getAll("option");
+  if (action === "add" || action === "edit") {
+    f.pair = fields.getAll("pair");
+    f.correct = fields.getAll("correct");
+  }
+  if (action === "settings") {
+    f.scale = fields.getAll("scale").map(Number);
+    f.group_ids = fields.getAll("group_ids");
+    if (f.opens_at) f.opens_at = new Date(f.opens_at).toISOString();
+  }
   if (f.due_at) f.due_at = new Date(f.due_at).toISOString();
   if (form.id === "new-test") action = "new";
   if (action === "delete" && !confirm("Удалить вопрос из теста?")) return;

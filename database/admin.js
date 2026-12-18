@@ -15,7 +15,7 @@ async function adminState(sql) {
     stats: (
       await sql(`SELECT (SELECT count(*) FROM study_groups) groups,
       (SELECT count(*) FROM tests WHERE published AND NOT archived) tests,
-      count(*) attempts,round(avg(score*100.0/total),1) average FROM attempts`)
+      count(*) attempts,round(avg(score*100.0/total) FILTER(WHERE NOT pending),1) average FROM attempts`)
     )[0],
   };
 }

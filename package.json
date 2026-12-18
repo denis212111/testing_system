@@ -1,14 +1,18 @@
 {
   "dependencies": {
+    "compression": "^1.8.2",
+    "connect-pg-simple": "^10.0.0",
     "dejavu-fonts-ttf": "^2.37.3",
     "express": "^5.3.0",
     "express-session": "^1.19.0",
+    "katex": "^0.19.1",
     "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4"
   },
   "scripts": {
     "test": "node --test tests/*.test.js",
+    "backup": "node database/backup.js",
     "start": "node server.js",
     "init-db": "node database/init.js",
     "create-admin": "node database/create-admin.js"

@@ -125,7 +125,10 @@ function renderAccount(data, ui) {
     html += `
       </div>
       <section class="card profile-history" id="history" aria-labelledby="history-title">
-        ${progressChart(activity, escape)}
+        ${progressChart(
+          activity.filter((a) => !a.pending),
+          escape,
+        )}
         <div class="row">
           <h2 id="history-title">История тестов</h2>
           <a href="${escape(url_for("student"))}">К тестам</a>
@@ -137,7 +140,7 @@ function renderAccount(data, ui) {
             <div class="row">
               <div>
                 <h3>${escape(item.title)}</h3>
-                <p><time datetime="${escape(item.submitted_at)}">${local_date(item.submitted_at)}</time> · ${escape(item.score)} из ${escape(item.total)} · Попытка ${item.attempt_no} · Оценка ${grade(item)}</p>
+                <p><time datetime="${escape(item.submitted_at)}">${local_date(item.submitted_at)}</time> · ${escape(item.score)} из ${escape(item.total)} · Попытка ${item.attempt_no} · ${item.pending ? "На проверке" : "Оценка " + grade(item)}</p>
               </div>
               <a class="button secondary" href="${escape(url_for("result", { attempt_id: item.id }))}" aria-label="Разбор — ${escape(item.title)}">Разбор</a>
             </div>

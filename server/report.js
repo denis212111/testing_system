@@ -1,3 +1,4 @@
+const { mark } = require("../static/js/grading");
 const { transaction } = require("../database/db");
 const PDFDocument = require("pdfkit");
 
@@ -5,19 +6,22 @@ module.exports = (current) => async (req, res) => {
   const report = await transaction(async (sql) => {
     const user = await current(sql, req);
     if (user?.role !== "teacher") return;
+    const group = req.query.group || null;
     const [test] = await sql(
-      `SELECT t.title,g.name AS class,o.name
-      FROM tests t LEFT JOIN study_groups g ON g.id=t.group_id CROSS JOIN organization o
+      `SELECT t.title,t.rules,(SELECT string_agg(g.name,', ' ORDER BY g.name) FROM test_groups tg JOIN study_groups g ON g.id=tg.group_id WHERE tg.test_id=t.id AND ($3::text IS NULL OR g.id::text=$3)) AS class,o.name
+      FROM tests t CROSS JOIN organization o
       WHERE t.teacher_id=$1 AND t.id::text=$2 AND published`,
       user.id,
       req.params.id,
+      group,
     );
-    if (!test) return;
+    if (!test || (group && !test.class)) return;
     const rows = await sql(
-      `SELECT username,attempt_no,score,total,submitted_at
-      FROM attempts JOIN users ON student_id=users.id WHERE test_id=$1
+      `SELECT username,attempt_no,score,total,submitted_at,pending
+      FROM attempts JOIN users ON student_id=users.id WHERE test_id=$1 AND ($2::text IS NULL OR EXISTS(SELECT FROM group_students m WHERE m.student_id=users.id AND m.group_id::text=$2))
       ORDER BY username,attempt_no`,
       req.params.id,
+      group,
     );
     return { test, rows, author: user.username };
   });
@@ -54,10 +58,11 @@ module.exports = (current) => async (req, res) => {
       }),
     );
   }
-  const average = rows.length
+  const graded = rows.filter((r) => !r.pending);
+  const average = graded.length
     ? (
-        (100 * rows.reduce((s, r) => s + r.score / r.total, 0)) /
-        rows.length
+        (100 * graded.reduce((s, r) => s + r.score / r.total, 0)) /
+        graded.length
       ).toFixed(1) + "%"
     : "—";
   let y = 0,
@@ -124,9 +129,9 @@ module.exports = (current) => async (req, res) => {
       [
         r.username,
         r.attempt_no,
-        r.score + "/" + r.total,
-        rate.toFixed(1) + "%",
-        rate >= 90 ? 5 : rate >= 75 ? 4 : rate >= 60 ? 3 : 2,
+        r.pending ? "—" : r.score + "/" + r.total,
+        r.pending ? "—" : rate.toFixed(1) + "%",
+        mark({ ...r, scale: test.rules.scale }),
         r.submitted_at.toLocaleDateString("ru"),
       ],
       y + 7,

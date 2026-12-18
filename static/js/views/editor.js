@@ -1,3 +1,25 @@
+function localInput(date) {
+  return date
+    ? new Date(Date.parse(date) - new Date(date).getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16)
+    : "";
+}
+function extensionPanel(data, escape) {
+  const { test, students, assigned } = data;
+  if (!test.published || !test.due_at || test.archived) return "";
+  const eligible = students.filter(
+    (s) => !assigned.length || assigned.some((g) => g.members.includes(s.id)),
+  );
+  return `<details class="card"><summary>Индивидуальные сроки</summary><p>Продление действует для новых попыток до открытия разбора. Таймер начатой попытки сохранится.</p>
+  <form class="fields" data-command="extend">
+    <input type="hidden" name="test_id" value="${test.id}">
+    <label>Студент<select name="member_id" required>${eligible.map((s) => `<option value="${s.id}">${escape(s.full_name || s.username)}</option>`).join("")}</select></label>
+    <label>Новый срок<input type="datetime-local" name="until_at" required></label>
+    <button>Продлить срок</button>
+  </form>${db.extensions.map((e) => `<p>${escape(find(students, e.student_id)?.username)} · до ${formatDate(e.until_at)}</p>`).join("")}</details>`;
+}
+
 function renderEditor(data, ui) {
   const { title, test_timezone, groups, assigned, test, questions, url_for } =
     data;
@@ -23,7 +45,7 @@ function renderEditor(data, ui) {
       <button class="secondary" data-task="copy" data-id="${test.id}">Копировать</button>
       </div>
     </div>`;
-  html += versionPanel(test, escape);
+  html += versionPanel(test, escape) + extensionPanel(data, escape);
   if (test.archived)
     html += `<div class="card row">Тест в архиве <button data-task="restore" data-id="${test.id}">Вернуть из архива</button></div>`;
   else
@@ -35,16 +57,17 @@ function renderEditor(data, ui) {
     </form>`;
   if (!editable) {
     html += `
+      <div class="card"><b>${test.rules.adaptive ? "Адаптивный тест" : "Обычный тест"}</b> · Вопросов в варианте ${test.rules.sample || test.question_count} · ${scaleText(test)} ${test.opens_at ? " · Открытие " + local_date(test.opens_at) : ""}</div>
       <div class="card test-info">
         <div><strong>Доступ</strong><p>`;
     for (const group of assigned) {
-      html += escape(group.name);
+      html += escape(group.name) + (group === assigned.at(-1) ? "" : ", ");
     }
     if (!assigned.length) {
       html += `Все студенты`;
     }
     html += `</p></div>
-        <div><strong>Попытки</strong><p>${test.max_attempts} · ${test.shuffle ? "Случайный порядок" : "По порядку"}</p></div>
+        <div><strong>Попытки</strong><p>${test.max_attempts} · ${test.rules.adaptive ? "Подбор по сложности" : test.shuffle || test.rules.sample ? "Случайный порядок" : "По порядку"}</p></div>
         <div><strong>Лимит</strong><p>${escape(test.duration_minutes ? test.duration_minutes + " мин" : "Без ограничения")}</p></div>
         <div><strong>Срок сдачи</strong><p>${escape(test.due_at ? local_date(test.due_at) : "Без срока")}</p></div>
       </div>`;
@@ -60,21 +83,12 @@ function renderEditor(data, ui) {
       <form class="card fields" method="post">
 
         <h2>Условия прохождения</h2>
+        <fieldset class="audience"><legend>Кому доступен тест</legend><p>Если ничего не выбрано, тест доступен всем студентам.</p>
+          ${groups.map((g) => `<label class="inline-field"><input type="checkbox" name="group_ids" value="${g.id}" ${test.group_ids.includes(g.id) ? "checked" : ""}>${escape(g.name)}</label>`).join("")}</fieldset>
         <div class="settings-grid">
-          <label>Кому доступен тест
-            <select name="group_id">
-              <option value="">Всем студентам</option>`;
-    for (const group of groups) {
-      html += `
-                <option value="${escape(group.id)}"`;
-      if (group.id == test.group_id) {
-        html += ` selected`;
-      }
-      html += `>${escape(group.name)}</option>`;
-    }
-    html += `
-            </select>
-          </label>
+          <label>Открыть с (${escape(test_timezone.key)})<input type="datetime-local" name="opens_at" value="${localInput(test.opens_at)}"></label>
+          <label>Вопросов в варианте<input name="sample" type="number" min="1" max="1000" placeholder="Все вопросы" value="${test.rules.sample || ""}"></label>
+
           <label>Количество попыток<input name="max_attempts" type="number" min="1" max="10" value="${test.max_attempts}" required></label>
           <label>Лимит, минуты
             <input name="duration_minutes" type="number" min="1" max="180" placeholder="Без ограничения" value="${escape(test.duration_minutes || "")}">
@@ -84,6 +98,10 @@ function renderEditor(data, ui) {
           </label>
         </div>
         <label class="inline-field"><input type="checkbox" name="shuffle" ${test.shuffle ? "checked" : ""}> Перемешивать вопросы для каждой попытки</label>
+        <label class="inline-field"><input type="checkbox" name="adaptive" ${test.rules.adaptive ? "checked" : ""}> Адаптивный тест</label>
+        <small>Начинаем со средней сложности. После верного ответа вопрос усложняется, после ошибки — упрощается. Нужны разные уровни и автоматическая проверка. Если задан размер варианта, сервер выбирает вопросы из всего теста.</small>
+        <fieldset class="audience"><legend>Минимальный процент для оценки</legend>
+        <div class="settings-grid">${test.scale.map((v, i) => `<label>«${i + 3}» от, %<input type="number" name="scale" min="1" max="100" required value="${v}"></label>`).join("")}</div></fieldset>
         <button class="secondary" name="action" value="settings">Сохранить условия</button>
       </form>
       </details>
@@ -107,12 +125,14 @@ function renderEditor(data, ui) {
   for (const [index, question] of questions.entries()) {
     html += `
       <article class="card editor-question">
-        <h3>${escape(index + 1)}. ${escape(question.prompt)}</h3>
+        <small>${Grading.kinds[Grading.kind(question)]} · Баллы ${Grading.points(question)} · Сложность ${question.spec.difficulty || 2}/3 ${escape(question.spec.skill)}</small>
+        <h3>${escape(index + 1)}. ${escape(question.prompt)}</h3>${attachments(question)}
+        ${question.spec.explanation ? "<p>" + escape(question.spec.explanation) + "</p>" : ""}
         <ul class="editor-options">`;
-    for (const option of question.options) {
+    for (const [pos, option] of question.options.entries()) {
       html += `
             <li class="${escape(option.correct ? "is-correct" : "")}">
-              <span>${escape(option.label)}</span>`;
+              <span>${question.spec.kind === "order" ? pos + 1 + ". " : ""}${escape(option.label)}${question.spec.pairs ? " → " + escape(question.spec.pairs[pos]) : ""}</span>`;
       if (option.correct) {
         html += `<span class="pill success">Правильный ответ</span>`;
       }
@@ -156,7 +176,7 @@ function renderEditor(data, ui) {
 
           <div>
             <h2>Публикация</h2>
-            <p>После публикации тест станет доступен студентам, а вопросы будут зафиксированы.</p>
+            <p>После публикации вопросы фиксируются. Доступ откроется ${test.opens_at ? local_date(test.opens_at) : "сразу"}.</p>
           </div>
           <button name="action" value="publish">Опубликовать тест</button>
         </form>`;

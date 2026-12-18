@@ -47,6 +47,7 @@ module.exports = async function demoActivity(sql) {
       teacher.id,
       group.id,
     );
+    await sql("INSERT INTO test_groups VALUES($1,$2)", assignment.id, group.id);
     await copyQuestions(sql, teacher.id, assignment.id, tests[0].id, null);
     for (let i = 0; i < 6; i++) {
       const n = groupIndex * 6 + i;

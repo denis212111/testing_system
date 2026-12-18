@@ -45,6 +45,7 @@ const pages = new Set([
   "join",
   "favorites",
   "practice",
+  "knowledge",
   "take_test",
   "result",
 ]);
@@ -64,8 +65,13 @@ router.get(["/", "/index.html"], async (req, res, next) => {
           runs: [],
         };
   });
+  const role = data.users.find((u) => u.id === data.userId)?.role || "guest";
+  const page = html.replace(
+    /<(?:script|link) data-roles="([^"]+)"[^>]*>(?:<\/script>)?/g,
+    (tag, roles) => (roles.split(" ").includes(role) ? tag : ""),
+  );
   res.send(
-    html.replace(
+    page.replace(
       "<!-- STATE -->",
       () =>
         '<script type="application/json" id="state">' +
@@ -110,12 +116,53 @@ router.get("/api/qr/:id", async (req, res) => {
     .type("png")
     .send(await require("qrcode").toBuffer(payload, { width: 320 }));
 });
+router.get("/api/media/:id", async (req, res) => {
+  const image = await transaction(async (sql) => {
+    const user = await current(sql, req);
+    if (!user) return;
+    const [row] = await sql(
+      `SELECT image FROM question_media m WHERE m.id::text=$2 AND
+      (m.teacher_id=$1 OR EXISTS(SELECT FROM questions q WHERE q.spec->>'image'=$2 AND
+      (EXISTS(SELECT FROM test_runs r WHERE r.student_id=$1 AND r.test_id=q.test_id AND q.id=ANY(r.question_order))
+       OR EXISTS(SELECT FROM student_answers s JOIN attempts a ON a.id=s.attempt_id WHERE a.student_id=$1 AND s.question_id=q.id))))`,
+      user.id,
+      req.params.id,
+    );
+    return row?.image;
+  });
+  if (!image) return res.sendStatus(404);
+  res.set("X-Content-Type-Options", "nosniff").type("jpeg").send(image);
+});
+router.get("/api/sheet/:id", async (req, res) => {
+  const data = await transaction(async (sql) => {
+    const user = await current(sql, req);
+    if (user?.role !== "teacher") return;
+    const result = await state(sql, user, {
+      page: "results",
+      test_id: req.params.id,
+      group: req.query.group,
+    });
+    const test = result.tests.find(
+      (t) => t.id === req.params.id && t.published,
+    );
+    if (test)
+      return { test, attempts: result.runs.filter((a) => a.test === test.id) };
+  });
+  if (!data) return res.sendStatus(404);
+  res.json(data);
+});
 router.get("/api/report/:id", require("./report")(current));
 router.post("/api/:action", async (req, res) => {
   const action = req.params.action,
     f = req.body;
   if (action === "logout") return req.session.destroy(() => res.json({}));
-  if (["recover", "join", "recovery_code"].includes(action)) {
+  const loginKey =
+    action === "login"
+      ? req.ip + "|" + String(f.username).trim().toLowerCase().slice(0, 80)
+      : null;
+  if (
+    ["login", "register", "recover", "join", "recovery_code"].includes(action)
+  ) {
     const { rows } = await pool.query(
       `INSERT INTO auth_limits(scope,subject,attempts,expires_at)
       VALUES($1,$2,1,now()+interval '10 minutes')
@@ -123,7 +170,7 @@ router.post("/api/:action", async (req, res) => {
       attempts=CASE WHEN auth_limits.expires_at<=now() THEN 1 ELSE auth_limits.attempts+1 END,
       expires_at=CASE WHEN auth_limits.expires_at<=now() THEN excluded.expires_at ELSE auth_limits.expires_at END
       RETURNING attempts`,
-      [action, String(req.session.uid || req.ip)],
+      [action, loginKey || String(req.session.uid || req.ip)],
     );
     if (rows[0].attempts > 20)
       return res
@@ -156,6 +203,10 @@ router.post("/api/:action", async (req, res) => {
           "INSERT INTO audit_events(actor,action) VALUES($1,'login')",
           account.id,
         );
+        await sql(
+          "DELETE FROM auth_limits WHERE scope='login' AND subject=$1",
+          loginKey,
+        );
         return { account };
       }
       check(!account, "Логин занят");
@@ -176,7 +227,16 @@ router.post("/api/:action", async (req, res) => {
     }
     const user = await current(sql, req);
     check(user, "Войдите заново");
-    if (!["read", "draft", "answer"].includes(action)) {
+    if (
+      ![
+        "read",
+        "draft",
+        "answer",
+        "save_progress",
+        "advance",
+        "submit",
+      ].includes(action)
+    ) {
       const target =
         user.role === "admin" && action === "access"
           ? [f.member_id, f.role, f.disabled ? "блокировка" : "доступ"].join(

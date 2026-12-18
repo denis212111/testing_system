@@ -61,6 +61,7 @@ function createComponents(data) {
                 ]
               : [
                   ["favorites", "Избранное"],
+                  ["knowledge", "Карта знаний"],
                   ["calendar", "Календарь"],
                   ["join", "Мои группы"],
                 ]),
@@ -106,31 +107,7 @@ function createComponents(data) {
     return html;
   }
   function question_fields(question = null) {
-    let html = "";
-    html += `
-  <label>Вопрос <input name="prompt" maxlength="400" value="${escape(question ? question.prompt : "")}" required></label>`;
-    for (const i of [0, 1, 2]) {
-      html += `
-    <label>Вариант ${escape(i + 1)}
-      <input name="option" maxlength="160" value="${escape(question ? question.options[i].label : "")}" required>
-    </label>`;
-    }
-    html += `
-  <label>Правильный вариант
-    <select name="correct">`;
-    for (const i of [0, 1, 2]) {
-      html += `
-        <option value="${escape(i)}" `;
-      if (question && question.options[i].correct) {
-        html += `selected`;
-      }
-      html += `>${escape(i + 1)}</option>`;
-    }
-    html += `
-    </select>
-  </label>
-`;
-    return html;
+    return questionFields(question);
   }
   function topic_filter(topics, selected_topic) {
     return `<div class="card catalog-tools" id="catalog-tools">
@@ -175,7 +152,7 @@ function createComponents(data) {
               <h3>${escape(test.title)}</h3>`;
         {
           html += `
-                <ul class="test-meta"><li>Вопросов: ${test.question_count} · Попытки: ${test.used}/${test.max_attempts}</li>`;
+                <ul class="test-meta"><li>Вопросов: ${test.question_count}${test.rules.adaptive ? " · Адаптивный" : ""} · Попытки: ${test.used}/${test.max_attempts}</li>`;
           if (test.group_name) {
             html += `<li>Группа ${escape(test.group_name)}</li>`;
           }
@@ -190,7 +167,7 @@ function createComponents(data) {
         }
         if (test.attempt_id) {
           html += `
-                <p class="test-result">${escape(test.score)} из ${escape(test.total)} правильных ответов · Оценка ${grade(test)}</p>`;
+                <p class="test-result">${escape(test.score)} из ${escape(test.total)} баллов · ${test.pending ? "На проверке" : "Оценка " + grade(test)}</p>`;
         }
         html += `
             </div>`;

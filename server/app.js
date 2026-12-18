@@ -13,7 +13,21 @@ if (
   throw Error(
     "PUBLIC_URL должен быть HTTPS-адресом без пути и завершающего слеша",
   );
-app.use("/static", express.static(__dirname + "/../static"));
+app.use(
+  "/static/katex",
+  require("compression")(),
+  express.static(require("node:path").dirname(require.resolve("katex"))),
+);
+app.use(
+  "/static",
+  require("compression")(),
+  express.static(__dirname + "/../static", {
+    setHeaders(res, path) {
+      if (/\.(woff2|webp|svg)$/i.test(path))
+        res.setHeader("Cache-Control", "public, max-age=86400");
+    },
+  }),
+);
 app.use((req, res, next) => {
   res.set("Cache-Control", "no-store");
   const viaProxy = external && req.headers.host === external.host;
@@ -35,7 +49,13 @@ app.use(express.json({ limit: "512kb" }));
 app.use(
   session({
     name: "zachet.sid." + port,
-    secret: require("node:crypto").randomBytes(32).toString("hex"),
+    store: new (require("connect-pg-simple")(session))({
+      pool: require("../database/db").pool,
+      tableName: "web_sessions",
+    }),
+    secret:
+      process.env.SESSION_SECRET ||
+      require("node:crypto").randomBytes(32).toString("hex"),
     resave: false,
     saveUninitialized: false,
     cookie: { sameSite: "strict", httpOnly: true, maxAge: 86400000 },

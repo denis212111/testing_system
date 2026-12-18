@@ -7,33 +7,37 @@
     <link rel="stylesheet" href="static/css/style.css" />
     <link rel="stylesheet" href="static/css/workspace.css" />
     <link rel="stylesheet" href="static/css/product.css">
+    <link data-roles="teacher student" rel="stylesheet" href="static/css/assessment.css">
     <link rel="icon" href="static/images/mark.svg">
     <script src="static/js/theme.js"></script>
 
-    <script defer src="static/vendor/fflate.js"></script>
+    <script data-roles="teacher" defer src="static/vendor/fflate.js"></script>
     <!-- STATE -->
-    <script defer src="static/js/spreadsheet.js"></script>
-    <script defer src="static/js/dashboard.js"></script>
+    <script data-roles="teacher" defer src="static/js/spreadsheet.js"></script>
+    <script data-roles="teacher student admin" defer src="static/js/grading.js"></script>
+    <script data-roles="teacher student admin" defer src="static/js/dashboard.js"></script>
     <script defer src="static/js/views/components.js"></script>
-    <script defer src="static/js/views/account.js"></script>
-    <script defer src="static/js/views/teacher.js"></script>
-    <script defer src="static/js/views/editor.js"></script>
-    <script defer src="static/js/views/student.js"></script>
-    <script defer src="static/js/views/reports.js"></script>
-    <script defer src="static/js/views/tools.js"></script>
-    <script defer src="static/js/views/layout.js"></script>
+    <script data-roles="teacher student admin" defer src="static/js/views/account.js"></script>
+    <script data-roles="teacher" defer src="static/js/views/teacher.js"></script>
+    <script data-roles="teacher" defer src="static/js/views/editor.js"></script>
+    <script data-roles="student" defer src="static/js/views/student.js"></script>
+    <script data-roles="teacher" defer src="static/js/views/reports.js"></script>
+    <script data-roles="teacher student admin" defer src="static/js/views/tools.js"></script>
+    <script data-roles="teacher student admin" defer src="static/js/views/layout.js"></script>
     <script defer src="static/js/views/insights.js"></script>
-    <script defer src="static/js/views/admin.js"></script>
-    <script defer src="static/js/views/landing.js"></script>
+    <script data-roles="teacher admin" defer src="static/js/views/admin.js"></script>
+    <script data-roles="guest" defer src="static/js/views/landing.js"></script>
+    <script data-roles="teacher student" defer src="static/js/questions.js"></script>
     <script defer src="static/js/app.js"></script>
     <script defer src="static/js/forms.js"></script>
-    <script defer src="static/js/import.js"></script>
+    <script data-roles="teacher" defer src="static/js/import.js"></script>
     <script defer src="static/js/workspace.js"></script>
-    <script defer src="static/js/catalog.js"></script>
-    <script defer src="static/js/training.js"></script>
-    <script defer src="static/js/drafts.js"></script>
-    <script defer src="static/js/meters.js"></script>
-    <script defer src="static/js/test.js"></script>
+    <script data-roles="teacher student" defer src="static/js/catalog.js"></script>
+    <script data-roles="teacher student" defer src="static/js/training.js"></script>
+    <script data-roles="teacher student" defer src="static/js/builder.js"></script>
+    <script data-roles="teacher" defer src="static/js/drafts.js"></script>
+    <script data-roles="teacher student admin" defer src="static/js/meters.js"></script>
+    <script data-roles="student" defer src="static/js/test.js"></script>
     <script defer src="static/js/product.js"></script>
   </head>
   <body class="auth-page">

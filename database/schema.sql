@@ -181,3 +181,44 @@ CREATE TABLE IF NOT EXISTS test_versions (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS versions_by_test ON test_versions(test_id,id DESC);
+
+-- Разные форматы заданий, варианты и настройки оценивания.
+ALTER TABLE questions ADD COLUMN IF NOT EXISTS spec jsonb NOT NULL DEFAULT '{}';
+DROP INDEX IF EXISTS one_correct_option;
+CREATE INDEX IF NOT EXISTS options_by_question ON answer_options(question_id,id);
+CREATE INDEX IF NOT EXISTS questions_by_test ON questions(test_id,id);
+CREATE INDEX IF NOT EXISTS attempts_by_test ON attempts(test_id,id);
+ALTER TABLE question_bank DROP CONSTRAINT IF EXISTS question_bank_correct_check;
+ALTER TABLE question_bank ADD COLUMN IF NOT EXISTS spec jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS rules jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS opens_at timestamptz;
+CREATE TABLE IF NOT EXISTS test_groups (
+  test_id integer REFERENCES tests(id) ON DELETE CASCADE,
+  group_id integer REFERENCES study_groups(id),
+  PRIMARY KEY (test_id,group_id)
+);
+INSERT INTO test_groups SELECT id,group_id FROM tests WHERE group_id IS NOT NULL ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS extensions (
+  test_id integer REFERENCES tests(id) ON DELETE CASCADE,
+  student_id integer REFERENCES users(id),
+  until_at timestamptz NOT NULL,
+  PRIMARY KEY (test_id,student_id)
+);
+ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS flags integer[] NOT NULL DEFAULT '{}';
+ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 0;
+ALTER TABLE student_answers ADD COLUMN IF NOT EXISTS response jsonb;
+ALTER TABLE student_answers ADD COLUMN IF NOT EXISTS awarded integer CHECK(awarded>=0);
+ALTER TABLE student_answers ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT '';
+ALTER TABLE attempts ADD COLUMN IF NOT EXISTS pending boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS question_media (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  teacher_id integer NOT NULL REFERENCES users(id),
+  image bytea NOT NULL
+);
+CREATE TABLE IF NOT EXISTS web_sessions (
+  sid varchar PRIMARY KEY, sess json NOT NULL, expire timestamp(6) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_expire ON web_sessions(expire);
+CREATE TABLE IF NOT EXISTS service_keys (
+  name text PRIMARY KEY, secret text NOT NULL
+);

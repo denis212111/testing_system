@@ -1,3 +1,4 @@
+const { settings, extend, assess } = require("./policies");
 const { snapshot, restoreVersion } = require("./history");
 const { saveDraft, clearDraft } = require("./drafts");
 const { validateQuestion, copyQuestions, fromBank } = require("./questions");
@@ -13,6 +14,21 @@ async function applyAction(sql, user, action, f) {
   const title = f.title?.trim(),
     topic = f.topic?.trim();
   check(!topic || topic.length <= 60);
+  if (action === "assess") return assess(sql, user, f);
+  if (action === "media") {
+    check(
+      typeof f.image === "string" &&
+        f.image.startsWith("data:image/jpeg;base64,/9j/") &&
+        f.image.length < 350000,
+      "Используйте изображение меньшего размера",
+    );
+    const [image] = await sql(
+      "INSERT INTO question_media(teacher_id,image) VALUES($1,$2) RETURNING id",
+      user.id,
+      Buffer.from(f.image.split(",")[1], "base64"),
+    );
+    return { image: image.id };
+  }
   if (action === "feedback") {
     check(typeof f.feedback === "string" && f.feedback.length <= 1000);
     check(
@@ -97,12 +113,18 @@ async function applyAction(sql, user, action, f) {
     user.id,
   );
   check(test);
+  if (action === "extend") return extend(sql, test, f);
   if (action === "version") return restoreVersion(sql, test, f.version_id);
   if (action === "copy") {
     const [draft] = await sql(
-      `INSERT INTO tests(teacher_id,title,topic,folder,group_id,duration_minutes,shuffle,max_attempts)
-      SELECT teacher_id,left('Копия · '||title,120),topic,folder,group_id,duration_minutes,shuffle,max_attempts
+      `INSERT INTO tests(teacher_id,title,topic,folder,group_id,duration_minutes,shuffle,max_attempts,rules)
+      SELECT teacher_id,left('Копия · '||title,120),topic,folder,group_id,duration_minutes,shuffle,max_attempts,rules
       FROM tests WHERE id=$1 RETURNING id`,
+      test.id,
+    );
+    await sql(
+      "INSERT INTO test_groups SELECT $1,group_id FROM test_groups WHERE test_id=$2",
+      draft.id,
       test.id,
     );
     await copyQuestions(sql, user.id, draft.id, test.id, null);
@@ -138,7 +160,12 @@ async function applyAction(sql, user, action, f) {
         await addQuestion(
           sql,
           id,
-          ...validateQuestion(row, "Строка " + (i + 2) + ". "),
+          ...(await validateQuestion(
+            sql,
+            user.id,
+            row,
+            "Строка " + (i + 2) + ". ",
+          )),
         );
       break;
     }
@@ -152,52 +179,32 @@ async function applyAction(sql, user, action, f) {
       await sql("UPDATE tests SET title=$2 WHERE id=$1", id, title);
       break;
     case "settings":
-      if (f.group_id)
-        check(
-          (
-            await sql(
-              "SELECT id FROM study_groups WHERE id=$1 AND teacher_id=$2",
-              f.group_id,
-              user.id,
-            )
-          ).length,
-        );
-      check(
-        !f.due_at || Date.parse(f.due_at) > Date.now(),
-        "Выберите будущую дату",
-      );
-      check(
-        /^(?:[1-9]|10)$/.test(f.max_attempts ?? 1),
-        "Выберите от 1 до 10 попыток",
-      );
-      check(
-        !f.duration_minutes ||
-          (Number.isInteger(+f.duration_minutes) &&
-            +f.duration_minutes >= 1 &&
-            +f.duration_minutes <= 180),
-        "Лимит от 1 до 180 минут",
-      );
-      await sql(
-        "UPDATE tests SET group_id=$2,due_at=$3,duration_minutes=$4,max_attempts=$5,shuffle=$6 WHERE id=$1",
+      return settings(sql, test, f);
+    case "publish": {
+      const [{ count, essays, levels }] = await sql(
+        `SELECT count(*)::int count,bool_or(spec->>'kind'='essay') essays,count(DISTINCT coalesce(spec->>'difficulty','2'))::int levels FROM questions WHERE test_id=$1`,
         id,
-        f.group_id || null,
-        f.due_at || null,
-        f.duration_minutes || null,
-        f.max_attempts ?? 1,
-        !!f.shuffle,
       );
-      break;
-    case "publish":
+      check(
+        count && count >= (test.rules.sample || 0),
+        "Добавьте достаточно вопросов для выбранного размера варианта",
+      );
+      if (test.rules.adaptive)
+        check(
+          !essays && levels >= 2 && test.rules.sample !== 1,
+          "Для адаптивного теста нужны минимум два уровня сложности, минимум два вопроса в варианте и только автоматическая проверка",
+        );
       check(
         (
           await sql(
-            "UPDATE tests SET published=true,published_at=now() WHERE id=$1 AND (due_at IS NULL OR due_at>now()) AND EXISTS(SELECT 1 FROM questions WHERE test_id=$1) RETURNING id",
+            "UPDATE tests SET published=true,published_at=greatest(now(),opens_at) WHERE id=$1 AND (due_at IS NULL OR due_at>now()) AND EXISTS(SELECT 1 FROM questions WHERE test_id=$1) RETURNING id",
             id,
           )
         ).length,
         "Проверьте вопросы и срок сдачи",
       );
       break;
+    }
     case "delete":
       await sql(
         "DELETE FROM questions WHERE test_id=$1 AND id=$2",
@@ -207,16 +214,22 @@ async function applyAction(sql, user, action, f) {
       break;
     case "add":
     case "edit": {
-      const [prompt, labels, correct] = validateQuestion(f);
-      if (action === "add") await addQuestion(sql, id, prompt, labels, correct);
+      const [prompt, labels, correct, spec] = await validateQuestion(
+        sql,
+        user.id,
+        f,
+      );
+      if (action === "add")
+        await addQuestion(sql, id, prompt, labels, correct, spec);
       else {
         check(
           (
             await sql(
-              "UPDATE questions SET prompt=$3 WHERE test_id=$1 AND id=$2 RETURNING id",
+              "UPDATE questions SET prompt=$3,spec=$4 WHERE test_id=$1 AND id=$2 RETURNING id",
               id,
               f.question_id,
               prompt,
+              spec,
             )
           ).length,
         );
@@ -224,7 +237,7 @@ async function applyAction(sql, user, action, f) {
           "DELETE FROM answer_options WHERE question_id=$1",
           f.question_id,
         );
-        await options(sql, f.question_id, labels, correct);
+        await options(sql, f.question_id, labels, spec.keys || correct);
       }
       break;
     }

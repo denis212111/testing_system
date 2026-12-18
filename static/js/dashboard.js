@@ -1,12 +1,6 @@
-const thresholds = [
-  [90, 5],
-  [75, 4],
-  [60, 3],
-  [0, 2],
-];
-const gradeScale = "5 от 90%, 4 от 75%, 3 от 60%, 2 ниже 60%";
-function grade({ score, total }) {
-  return thresholds.find(([min]) => score * 100 >= min * total)[1];
+const grade = Grading.mark;
+function scaleText({ scale = [60, 75, 90] }) {
+  return `5 от ${scale[2]}%, 4 от ${scale[1]}%, 3 от ${scale[0]}%, 2 ниже ${scale[0]}%`;
 }
 function progressChart(activity, escape) {
   if (!activity.length) return "";
@@ -25,5 +19,5 @@ function progressChart(activity, escape) {
  </a>`,
    )
    .join("")}
- <p>${gradeScale}</p></section>`;
+ </section>`;
 }

@@ -1,30 +1,60 @@
-function check(ok, message = "Действие недоступно") {
-  if (!ok) throw Object.assign(Error(message), { status: 400 });
-}
-
+const G = require("../static/js/grading");
+const {
+  loadQuestions,
+  ordered,
+  shuffled,
+  validateResponse,
+  publicQuestion,
+  check,
+  variant,
+} = require("./assessment");
 // Ранее завершённые попытки оставляли пустую строку в test_runs.
 const activeRun = `NOT EXISTS (SELECT 1 FROM attempts done
   WHERE done.student_id=r.student_id AND done.test_id=r.test_id AND done.attempt_no=r.attempt_no)`;
 
 async function complete(sql, run, answers) {
   const ids = [run.student_id, run.test_id];
+  const questions = ordered(
+    await loadQuestions(sql, [run.test_id]),
+    run.question_order,
+  );
+  let score = 0,
+    total = 0,
+    pending = false;
+  const details = questions.map((q) => {
+    let value = answers[q.id] ?? null;
+    const points = G.points(q);
+    total += points;
+    if (G.kind(q) === "single" && value != null) value = String(value);
+    const manual = G.kind(q) === "essay" && value != null;
+    const awarded = manual ? null : G.correct(q, value) ? points : 0;
+    pending ||= manual;
+    score += awarded ?? 0;
+    return {
+      question_id: +q.id,
+      option_id: G.kind(q) === "single" ? value : null,
+      response: value,
+      awarded,
+    };
+  });
   const [attempt] = await sql(
-    `INSERT INTO attempts(student_id,test_id,score,total,submitted_at,attempt_no,question_order)
- SELECT $1,$2,count(*) FILTER(WHERE o.correct),count(*),least(now(),$4::timestamptz),$5,$6
- FROM questions q LEFT JOIN answer_options o ON o.question_id=q.id AND o.id=($3::jsonb->>q.id::text)::int
- WHERE q.test_id=$2 RETURNING id`,
+    `INSERT INTO attempts(student_id,test_id,score,total,submitted_at,attempt_no,question_order,pending)
+    VALUES($1,$2,$3,$4,least(now(),$5::timestamptz),$6,$7,$8) RETURNING id`,
     ...ids,
-    answers,
+    score,
+    total,
     run.expires_at,
     run.attempt_no,
     run.question_order,
+    pending,
   );
   await sql(
-    `INSERT INTO student_answers(attempt_id,test_id,question_id,option_id)
- SELECT $1,$2,id,($3::jsonb->>id::text)::int FROM questions WHERE test_id=$2`,
+    `INSERT INTO student_answers(attempt_id,test_id,question_id,option_id,response,awarded)
+    SELECT $1,$2,question_id,option_id,response,awarded FROM jsonb_to_recordset($3)
+    AS s(question_id int,option_id int,response jsonb,awarded int)`,
     attempt.id,
     run.test_id,
-    answers,
+    JSON.stringify(details),
   );
   await sql("DELETE FROM test_runs WHERE student_id=$1 AND test_id=$2", ...ids);
   await sql(
@@ -60,23 +90,28 @@ async function studentAction(sql, user, action, f) {
     return { group: group.name };
   }
   const ids = [user.id, f.test_id];
-  check(["favorite", "start", "answer"].includes(action));
+  check(
+    [
+      "favorite",
+      "start",
+      "answer",
+      "advance",
+      "save_progress",
+      "submit",
+    ].includes(action),
+  );
   // Одновременные отправки из вкладок одного пользователя обрабатываются по очереди.
   await sql("SELECT id FROM users WHERE id=$1 FOR UPDATE", user.id);
   const [test] = await sql(
-    `SELECT t.*,due_at<=now() overdue,
-    (group_id IS NULL OR EXISTS(SELECT 1 FROM group_students m WHERE m.group_id=t.group_id AND student_id=$1)) assigned
-    FROM tests t WHERE t.id=$2 AND published FOR SHARE`,
+    `SELECT t.*,coalesce(e.until_at,t.due_at) deadline,coalesce(e.until_at,t.due_at)<=now() overdue,
+    (group_id IS NULL OR EXISTS(SELECT FROM test_groups g JOIN group_students m USING(group_id) WHERE g.test_id=t.id AND m.student_id=$1)) assigned
+    FROM tests t LEFT JOIN extensions e ON e.test_id=t.id AND e.student_id=$1 WHERE t.id=$2 AND published AND (opens_at IS NULL OR opens_at<=now()) FOR SHARE OF t`,
     ...ids,
   );
   check(test);
   const [run] = await sql(
     `SELECT r.*,expires_at<=now() expired FROM test_runs r
     WHERE student_id=$1 AND test_id=$2 AND ${activeRun} FOR UPDATE`,
-    ...ids,
-  );
-  const [{ count }] = await sql(
-    "SELECT count(*)::int count FROM attempts WHERE student_id=$1 AND test_id=$2",
     ...ids,
   );
   if (action === "favorite") {
@@ -96,6 +131,11 @@ async function studentAction(sql, user, action, f) {
   if (run?.expired) return complete(sql, run, run.answers);
   if (action === "start") {
     if (run) return {};
+    const [{ count }] = await sql(
+      "SELECT count(*)::int count FROM attempts WHERE student_id=$1 AND test_id=$2",
+      ...ids,
+    );
+
     check(test.assigned && !test.archived && !test.overdue, "Тест закрыт");
     check(count < test.max_attempts, "Попытки закончились");
     check(
@@ -104,13 +144,21 @@ async function studentAction(sql, user, action, f) {
     );
     await sql(
       `INSERT INTO test_runs(student_id,test_id,expires_at,attempt_no,question_order)
-      SELECT $1,id,least(due_at,now()+duration_minutes*interval '1 minute'),$3,
-       ARRAY(SELECT q.id FROM questions q WHERE q.test_id=t.id ORDER BY CASE WHEN t.shuffle THEN random() END,q.id)
+      SELECT $1,id,least($4::timestamptz,now()+duration_minutes*interval '1 minute'),$3,$5::int[]
       FROM tests t WHERE id=$2 ON CONFLICT(student_id,test_id) DO UPDATE
-      SET answers='{}',expires_at=excluded.expires_at,attempt_no=excluded.attempt_no,question_order=excluded.question_order
+      SET answers='{}',flags='{}',revision=0,expires_at=excluded.expires_at,attempt_no=excluded.attempt_no,question_order=excluded.question_order
       WHERE test_runs.attempt_no < excluded.attempt_no`,
       ...ids,
       count + 1,
+      test.deadline,
+      variant(
+        await sql(
+          "SELECT id,spec FROM questions WHERE test_id=$1 ORDER BY id",
+          test.id,
+        ),
+        test.rules,
+        test.shuffle,
+      ),
     );
     return {};
   }
@@ -118,37 +166,80 @@ async function studentAction(sql, user, action, f) {
     run && run.attempt_no === Number(f.attempt_no || 1),
     "Попытка изменилась. Обновите страницу.",
   );
+  const saving = action === "save_progress";
+  if (saving)
+    check(
+      typeof f.question_id === "string" &&
+        (!run.question_order || run.question_order.includes(+f.question_id)),
+    );
+  const questions =
+    action === "submit"
+      ? []
+      : await loadQuestions(sql, [test.id], saving ? f.question_id : null);
+  const selected = saving ? questions : ordered(questions, run.question_order);
   const answers = { ...run.answers };
-  const remaining = await sql(
-    `SELECT id FROM questions WHERE test_id=$1 AND NOT ($2::jsonb ? id::text)
-    ORDER BY array_position($3::int[], id),id LIMIT 2`,
-    test.id,
-    answers,
-    run.question_order,
-  );
-  if (!remaining.length) return complete(sql, run, answers);
-  const current = remaining[0].id;
+  const remaining = selected.filter((q) => !Object.hasOwn(answers, q.id));
+  const adaptive = test.rules.adaptive;
+  if (action === "answer" || action === "advance") {
+    // Совместимость с открытыми вкладками старого пошагового теста.
+    check(action === "advance" ? adaptive : !adaptive);
+    if (!remaining.length) return complete(sql, run, answers);
+    const q = remaining[0];
+    check(q.id === f.question_id, "Вопрос уже изменился. Обновите страницу.");
+    const value = action === "answer" ? f.option_id : f.value;
+    validateResponse(q, value);
+    answers[q.id] = value;
+    if (remaining.length === 1) return complete(sql, run, answers);
+    let next = remaining[1];
+    if (adaptive) {
+      const pool = shuffled(questions).filter(
+        (item) => !Object.hasOwn(answers, item.id),
+      );
+      next = G.next(pool, q, G.correct(q, value));
+      const position = selected.length - remaining.length + 1;
+      const i = run.question_order.indexOf(+next.id);
+      if (i >= 0) run.question_order[i] = run.question_order[position];
+      run.question_order[position] = +next.id;
+    }
+    await sql(
+      "UPDATE test_runs SET answers=$3,question_order=$4,revision=revision+1 WHERE student_id=$1 AND test_id=$2",
+      ...ids,
+      answers,
+      run.question_order,
+    );
+    return adaptive ? { question: publicQuestion(next) } : {};
+  }
+  check(!adaptive);
+  // Ответ сервера мог потеряться уже после записи изменения.
+  if (
+    saving &&
+    f.revision === run.revision - 1 &&
+    selected[0]?.id === f.question_id &&
+    run.flags.includes(+f.question_id) === f.flag &&
+    JSON.stringify(answers[f.question_id] ?? null) === JSON.stringify(f.value)
+  )
+    return { revision: run.revision };
   check(
-    String(current) === f.question_id,
-    "Вопрос уже изменился. Обновите страницу.",
+    f.revision === run.revision,
+    "Ответы изменились в другой вкладке. Обновите страницу.",
   );
-  check(
-    typeof f.option_id === "string" && /^\d{1,9}$/.test(f.option_id),
-    "Выберите ответ",
-  );
-  const [option] = await sql(
-    "SELECT id FROM answer_options WHERE question_id=$1 AND id=$2",
-    current,
-    f.option_id,
-  );
-  check(option, "Выберите один из предложенных вариантов");
-  answers[current] = option.id;
-  if (remaining.length === 1) return complete(sql, run, answers);
+  if (action === "submit") return complete(sql, run, answers);
+  const q = selected.find((item) => item.id === f.question_id);
+  check(q && typeof f.flag === "boolean");
+  const flags = new Set(run.flags);
+  if (f.flag) flags.add(+q.id);
+  else flags.delete(+q.id);
+  if (f.value === null) delete answers[q.id];
+  else {
+    validateResponse(q, f.value, true);
+    answers[q.id] = f.value;
+  }
   await sql(
-    "UPDATE test_runs SET answers=$3 WHERE student_id=$1 AND test_id=$2",
+    "UPDATE test_runs SET answers=$3,flags=$4,revision=revision+1 WHERE student_id=$1 AND test_id=$2",
     ...ids,
     answers,
+    [...flags],
   );
-  return {};
+  return { revision: run.revision + 1 };
 }
 module.exports = { studentAction, expire, check, activeRun };

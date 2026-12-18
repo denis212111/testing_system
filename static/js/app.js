@@ -20,15 +20,23 @@ const params = new URLSearchParams(location.search);
 const group_filter = params.get("group") || "";
 const selected_topic = params.get("topic") || "";
 const find = (list, id) => list.find((x) => x.id === id);
+const submittedByTest = new Map();
+const firstMineByTest = new Map();
+const activeTests = new Set();
+for (const row of db.runs) {
+  // Сохраняем порядок попыток, заданный сервером.
+  if (row.student === user?.id && !firstMineByTest.has(row.test))
+    firstMineByTest.set(row.test, row);
+  if (row.submitted_at) {
+    if (!submittedByTest.has(row.test)) submittedByTest.set(row.test, []);
+    submittedByTest.get(row.test).push(row);
+  } else activeTests.add(row.test);
+}
 const visible = db.tests.filter(
-  (t) =>
-    teacher ||
-    (t.assigned && !t.archived) ||
-    db.runs.some((a) => a.test === t.id && !a.submitted_at),
+  (t) => teacher || (t.assigned && !t.archived) || activeTests.has(t.id),
 );
 const test = find(visible, params.get("test_id"));
-const mine = (t) =>
-  db.runs.find((a) => a.student === user?.id && a.test === t.id);
+const mine = (t) => firstMineByTest.get(t.id);
 const run = test && mine(test);
 const closed = (t) => !!t.overdue;
 const canStart = (t) =>
@@ -42,8 +50,7 @@ function url_for(route, opts = {}) {
 function go(route, opts) {
   location.assign(url_for(route, opts));
 }
-const attemptsFor = (t) =>
-  db.runs.filter((a) => a.test === t.id && a.submitted_at);
+const attemptsFor = (t) => submittedByTest.get(t.id) ?? [];
 const attempt = db.runs.find(
   (a) =>
     a.student === user?.id &&
@@ -74,12 +81,18 @@ function route() {
     if (test && p === "edit_test") return "edit";
     if (test?.published && p === "results") return p;
   } else {
-    if (["calendar", "join", "favorites"].includes(p)) return p;
+    if (["calendar", "join", "favorites", "knowledge"].includes(p)) return p;
     if (
       p === "practice" &&
       attempt &&
       find(db.tests, attempt.test)?.reviewable &&
-      attempt.score < attempt.total
+      !attempt.pending &&
+      attempt.score < attempt.total &&
+      find(db.tests, attempt.test)?.questions.some(
+        (q) =>
+          Grading.kind(q) !== "essay" &&
+          !Grading.correct(q, attempt.answers[q.id]),
+      )
     )
       return p;
     if (test && p === "take_test") {
@@ -105,6 +118,7 @@ const titles = {
   recover: "Восстановление пароля",
   settings: "Настройки",
   calendar: "Календарь заданий",
+  knowledge: "Карта знаний",
   join: "Мои группы",
   favorites: "Избранное",
   archive: "Архив тестов",
@@ -126,6 +140,12 @@ const titles = {
 const title = titles[page] || test?.title;
 function calendar() {
   const today = new Date();
+  const byDay = new Map();
+  for (const a of db.runs)
+    if (a.submitted_at && a.student === user.id) {
+      const key = new Date(a.submitted_at).toLocaleDateString("ru");
+      byDay.set(key, (byDay.get(key) || 0) + 1);
+    }
   const days = Array.from({ length: 28 }, (_, i) => {
     const date = new Date(
       today.getFullYear(),
@@ -138,11 +158,7 @@ function calendar() {
         day: date.getDate(),
         strftime: (f) => (f.includes("%Y") ? label : label.slice(0, 5)),
       }),
-      db.runs.filter(
-        (a) =>
-          a.student === user?.id &&
-          new Date(a.submitted_at).toLocaleDateString("ru") === label,
-      ).length,
+      byDay.get(label) || 0,
     ];
   });
   return {
@@ -155,7 +171,11 @@ function context() {
     const a = mine(t);
     return {
       ...t,
-      group_name: find(db.groups, t.group_id)?.name,
+      group_name: db.groups
+        .filter((g) => t.group_ids.includes(g.id))
+        .map((g) => g.name)
+        .join(", "),
+      pending: a?.pending,
       attempt_count: attemptsFor(t).length,
       closed: closed(t),
       started: !!a && !a.submitted_at,
@@ -168,7 +188,10 @@ function context() {
   const tests = all.filter((t) =>
     page === "reports"
       ? t.published &&
-        (!group_filter || (t.group_id || "ungrouped") === group_filter)
+        (!group_filter ||
+          (group_filter === "ungrouped"
+            ? !t.group_id
+            : t.group_ids.includes(group_filter)))
       : page === "archive"
         ? t.archived
         : page === "favorites"
@@ -179,7 +202,7 @@ function context() {
   );
   const stats = {};
   for (const t of tests) {
-    const rows = attemptsFor(t);
+    const rows = attemptsFor(t).filter((a) => !a.pending);
     if (rows.length)
       stats[t.id] = {
         submitted: rows.length,
@@ -195,7 +218,8 @@ function context() {
     : db.runs
         .filter((a) => a.student === user?.id && a.submitted_at)
         .sort((a, b) => b.submitted_at.localeCompare(a.submitted_at));
-  const sum = (k) => activity.reduce((n, a) => n + a[k], 0);
+  const graded = activity.filter((a) => !a.pending);
+  const sum = (k) => graded.reduce((n, a) => n + a[k], 0);
   const summary = teacher
     ? [
         ["Мои тесты", all.length],
@@ -206,16 +230,16 @@ function context() {
         ["Завершено попыток", activity.length],
         [
           "Средняя оценка",
-          activity.length
+          graded.length
             ? (
-                activity.reduce((sum, a) => sum + grade(a), 0) / activity.length
+                graded.reduce((sum, a) => sum + grade(a), 0) / graded.length
               ).toLocaleString("ru", { maximumFractionDigits: 2 })
             : "—",
         ],
-        ["Правильных ответов", sum("score") + " из " + sum("total")],
+        ["Набрано баллов", sum("score") + " из " + sum("total")],
         [
           "Общий результат",
-          activity.length
+          graded.length
             ? percent({ score: sum("score"), total: sum("total") }) + "%"
             : "—",
         ],
@@ -227,37 +251,33 @@ function context() {
       }))
     : [];
   const questions = test?.questions || [];
-  const question_stats = (teacher ? questions : []).map((q) => {
-    const correct = attempts.filter(
-      (a) => a.answers[q.id] === q.options.find((o) => o.correct).id,
-    ).length;
-    const skipped = attempts.filter((a) => !a.answers[q.id]).length;
-    return {
-      prompt: q.prompt,
-      recorded: attempts.length,
-      correct,
-      skipped,
-      wrong: attempts.length - correct - skipped,
-    };
-  });
+  const question_stats = (teacher && page === "results" ? questions : []).map(
+    (q) => questionStats(q, attempts),
+  );
   const resultTest = attempt && find(db.tests, attempt.test);
-  const review = resultTest?.reviewable
-    ? (attempt.question_order
-        ? attempt.question_order
-            .map((id) => find(resultTest.questions, String(id)))
-            .filter(Boolean)
-        : resultTest.questions
-      ).map((q) => {
-        const chosen = find(q.options, attempt.answers[q.id]);
-        return {
-          question: q,
-          prompt: q.prompt,
-          is_correct: chosen?.correct,
-          selected_label: chosen?.label ?? null,
-          correct_label: q.options.find((o) => o.correct).label,
-        };
-      })
-    : [];
+  const review =
+    resultTest?.reviewable && !attempt.pending
+      ? (attempt.question_order
+          ? attempt.question_order
+              .map((id) => find(resultTest.questions, String(id)))
+              .filter(Boolean)
+          : resultTest.questions
+        ).map((q) => {
+          const value = attempt.answers[q.id];
+          const awarded =
+            attempt.awards[q.id] ??
+            (Grading.correct(q, value) ? Grading.points(q) : 0);
+          return {
+            question: q,
+            prompt: q.prompt,
+            awarded,
+            note: attempt.notes[q.id],
+            is_correct: awarded === Grading.points(q),
+            selected_label: Grading.label(q, value),
+            correct_label: Grading.label(q, Grading.solution(q)),
+          };
+        })
+      : [];
   return {
     page,
     title,
@@ -278,7 +298,7 @@ function context() {
     campus: "static/images/campus-notebook.webp",
     test_timezone: { key: Intl.DateTimeFormat().resolvedOptions().timeZone },
     groups: db.groups,
-    assigned: db.groups.filter((g) => g.id === test?.group_id),
+    assigned: db.groups.filter((g) => test?.group_ids.includes(g.id)),
     students: db.users.filter((u) => u.role === "student"),
     sections: [
       [false, "Черновики", "draft-tests"],
@@ -293,7 +313,6 @@ function context() {
     available: all.filter(canStart).length,
     completed_count: new Set(activity.map((a) => a.test)).size,
     remaining_ms: run?.end ? run.end - Date.now() : null,
-    selections: run?.answers || {},
     attempt,
     review,
     accuracy: attempt && percent(attempt),
@@ -327,14 +346,27 @@ document.title = title + " · Зачёт";
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();
 });
-document.addEventListener("click", (e) => {
+document.addEventListener("click", async (e) => {
   const link = e.target.closest("a");
   if (!link || !teacher) return;
   const p = new URL(link.href).searchParams;
-  if (p.get("format") === "xlsx") {
-    e.preventDefault();
-    const t = find(visible, p.get("test_id"));
-    downloadSheet(t, attemptsFor(t), db.users);
+  if (p.get("format") !== "xlsx") return;
+  e.preventDefault();
+  const t = find(visible, p.get("test_id"));
+  if (!t?.published) return;
+  if (page === "results" && t === test)
+    return downloadSheet(t, attemptsFor(t), db.users);
+  try {
+    const response = await fetch(
+      "/api/sheet/" +
+        t.id +
+        (t.group_ids.includes(group_filter) ? "?group=" + group_filter : ""),
+    );
+    check(response.ok, "Ведомость недоступна");
+    const sheet = await response.json();
+    downloadSheet(sheet.test, sheet.attempts, db.users);
+  } catch (error) {
+    toast(error.message, true);
   }
 });
 

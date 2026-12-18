@@ -7,11 +7,9 @@ function renderStudent(data, ui) {
     selected_topic,
     tests,
     test,
-    questions,
     available,
     completed_count,
     remaining_ms,
-    selections,
     attempt,
     review,
     accuracy,
@@ -91,47 +89,36 @@ function renderStudent(data, ui) {
         <div><dt>Срок сдачи</dt><dd>${test.due_at ? local_date(test.due_at) + " (" + escape(test_timezone.key) + ")" : "Без срока"}</dd></div>
       </dl>
       <ol>
-        <li>Попытка ${test.used + 1} из ${test.max_attempts}. Она начнётся после нажатия «Начать прохождение».${test.shuffle ? " Порядок вопросов случайный." : ""}</li>
-        <li>Выберите один вариант и нажмите «Ответить». До нажатия можно изменить выбор.</li>
-        <li>Подтверждённые ответы сохраняются. Вернуться к предыдущему вопросу нельзя.</li>
-        ${test.duration_minutes || test.due_at ? `<li>${test.duration_minutes ? "Отсчёт начнётся вместе с попыткой и продолжится, даже если закрыть страницу. " : ""}${test.due_at && test.duration_minutes ? "Если срок сдачи наступит раньше, тест закончится в этот момент. " : ""}Когда время истечёт, зачтутся только подтверждённые ответы.</li>` : ""}
-        <li>За верный ответ начисляется 1 балл, за ошибку или пропуск — 0. После последнего ответа вы увидите оценку. Разбор откроется после последней попытки или окончания срока сдачи.</li>
+        <li>Попытка ${test.used + 1} из ${test.max_attempts}. Она начнётся после нажатия «Начать прохождение».${!test.rules.adaptive && (test.shuffle || test.rules.sample) ? " Порядок вопросов случайный." : ""}</li>
+        <li>${test.rules.adaptive ? "Адаптивный режим. Сложность зависит от ваших ответов. После подтверждения вернуться к заданию нельзя." : "Можно пропускать вопросы, отмечать их флажком и менять ответы до сдачи. Изменения сохраняются автоматически. Перед сдачей проверьте список ответов."}</li>
+        ${test.duration_minutes || test.due_at ? `<li>${test.duration_minutes ? "Отсчёт начнётся вместе с попыткой и продолжится, даже если закрыть страницу. " : ""}${test.due_at && test.duration_minutes ? "Если срок сдачи наступит раньше, тест закончится в этот момент. " : ""}Когда время истечёт, зачтутся только ответы, сохранённые на сервере.</li>` : ""}
+        <li>Баллы указаны в задании. За ошибку, неполное сопоставление или пропуск — 0. Развёрнутые ответы оценивает преподаватель. Разбор откроется после последней попытки или окончания срока сдачи.</li>
       </ol>
-      <p>${gradeScale}</p>
+      <p>${scaleText(test)}</p>
       <input type="hidden" name="attempt_no" value="${test.used + 1}"><button name="action" value="start">Начать прохождение</button>
     </form>`;
   } else if (page == "take") {
-    const [question] = questions;
-    const count = Object.keys(selections).length;
-    const total = test.question_count;
     html += `<form id="test-form" method="post">
       <section class="card test-progress" aria-label="Ход тестирования">
-        <div class="row"><strong>${question ? "Вопрос " + (count + 1) + " из " + total : "Все ответы сохранены"}</strong>
+        <div class="row"><strong data-count></strong><small>Попытка ${test.used + 1} из ${test.max_attempts}</small>
         ${remaining_ms != null ? '<span class="pill timer">Осталось <output id="test-timer"></output></span>' : ""}</div>
-        <small>Попытка ${test.used + 1} из ${test.max_attempts} · Осталось ответить: ${total - count}</small>
-        ${meter(count, total, "Подтверждено ответов", "answer-progress")}
-      </section>`;
-    if (question) {
-      html += `<fieldset class="card"><legend>${escape(question.prompt)}</legend>`;
-      for (const option of question.options)
-        html += `<label class="choice"><input required type="radio" name="option_id" value="${escape(option.id)}"> ${escape(option.label)}</label>`;
-      html += "</fieldset>";
-    }
-    html += `<div class="row"><button ${question ? "disabled" : ""}>${question ? "Ответить" : "Показать результат"}</button>
-    <span>${question && count + 1 === total ? "Последний ответ завершит тест" : ""}</span></div>
-    <p id="save-status" role="status"></p></form>`;
+        <progress class="practice-progress" value="0" max="${test.question_count}" aria-label="Ход прохождения"></progress>
+        <div data-steps>${test.rules.adaptive ? "Адаптивный режим · Подтверждённый ответ изменить нельзя" : ""}</div>
+        <div class="row"><small id="save-status" role="status"></small><button type="button" class="secondary" data-retry hidden>Повторить сохранение</button></div>
+      </section>
+      <div data-stage></div></form>`;
   } else if (page == "result") {
     html += `
     <section class="result-record" aria-labelledby="result-title">
       <div class="result-record-copy">
         <p class="result-record-label">Результат теста · Попытка ${attempt.attempt_no} из ${data.resultTest.max_attempts}</p>
         <h1 id="result-title">${escape(title)}</h1>
-        <p>${escape(attempt.score)} из ${escape(attempt.total)} правильных ответов</p>
-        <p><strong>Оценка ${grade(attempt)}</strong> · ${gradeScale}</p>
+        <p>${escape(attempt.score)} из ${escape(attempt.total)} баллов${attempt.pending ? " до ручной проверки" : ""}</p>
+        <p><strong>${attempt.pending ? "Ожидает проверки преподавателем" : "Оценка " + grade(attempt)}</strong> · ${scaleText(attempt)}</p>
         <p class="result-date"><time datetime="${escape(attempt.submitted_at)}">${local_date(attempt.submitted_at)}</time> · ${escape(test_timezone.key)}</p>
       </div>
       <div class="result-mark">
-        <strong>${escape(accuracy.toLocaleString("ru"))}%</strong>
+        <strong>${attempt.pending ? "—" : escape(accuracy.toLocaleString("ru")) + "%"}</strong>
         <span>Точность</span>
       </div>
     </section>`;
@@ -143,7 +130,9 @@ function renderStudent(data, ui) {
       ${canStart(data.resultTest) ? `<a class="button" href="?page=take_test&amp;test_id=${attempt.test}">${mine(data.resultTest)?.submitted_at ? "Пройти ещё раз" : "Продолжить тест"}</a>` : ""}
       </section>`;
     }
-    if (review.some((a) => !a.is_correct))
+    if (
+      review.some((a) => !a.is_correct && Grading.kind(a.question) !== "essay")
+    )
       html += `<div class="card row"><div><h2>Работа над ошибками</h2><p>Повторите пропущенные вопросы и неверные ответы. Оценка останется прежней.</p></div><a class="button" href="?page=practice&amp;attempt_id=${attempt.id}">Начать тренировку</a></div>`;
     if (review.length) {
       html += `
@@ -159,12 +148,15 @@ function renderStudent(data, ui) {
             <span class="pill">Пропущен</span>`;
         } else {
           html += `
-            <span class="pill mistake">Ошибка</span>`;
+            <span class="pill mistake">${answer.awarded ? "Частично верно" : "Ошибка"}</span>`;
         }
         html += `
-          <h3>${escape(index + 1)}. ${escape(answer.prompt)}</h3>
+          <h3>${escape(index + 1)}. ${escape(answer.prompt)}</h3>${attachments(answer.question)}
+          <small>Баллы ${answer.awarded} из ${Grading.points(answer.question)}</small>
+          ${answer.note ? "<p>Комментарий преподавателя · " + escape(answer.note) + "</p>" : ""}
+          ${answer.question.spec.explanation ? "<p>" + escape(answer.question.spec.explanation) + "</p>" : ""}
           <p>Ваш ответ: ${escape(answer.selected_label || "нет ответа")}</p>`;
-        if (!answer.is_correct) {
+        if (!answer.is_correct && answer.correct_label) {
           html += `<p><strong>Правильный ответ:</strong> ${escape(answer.correct_label)}</p>`;
         }
         html += `

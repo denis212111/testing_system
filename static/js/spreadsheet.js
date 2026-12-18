@@ -18,25 +18,16 @@ const workbookFiles = {
 function downloadSheet(t, attempts, users) {
   const results = attempts.map((a) => [
     find(users, a.student).username,
-    a.score,
+    a.pending ? "—" : a.score,
     a.total,
-    a.score / a.total,
+    a.pending ? "—" : a.score / a.total,
     formatDate(a.submitted_at),
     grade(a),
     a.attempt_no,
   ]);
   const questions = t.questions.map((q) => {
-    const correct = attempts.filter(
-      (a) => a.answers[q.id] === q.options.find((o) => o.correct).id,
-    ).length;
-    const skipped = attempts.filter((a) => !a.answers[q.id]).length;
-    return [
-      q.prompt,
-      attempts.length,
-      correct,
-      attempts.length - correct - skipped,
-      skipped,
-    ];
+    const r = questionStats(q, attempts);
+    return [q.prompt, r.recorded, r.correct, r.wrong, r.skipped];
   });
   const files = { ...workbookFiles };
   for (const [index, rows] of [results, questions].entries()) {

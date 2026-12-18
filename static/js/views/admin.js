@@ -1,5 +1,8 @@
 const actionLabels = {
   login: "Вход",
+  extend: "Продление срока",
+  assess: "Проверка ответа",
+  media: "Иллюстрация к заданию",
   register: "Регистрация",
   enroll: "Создан аккаунт",
   access: "Права доступа",
@@ -179,8 +182,13 @@ function versionPanel(test, escape) {
               "#versions",
           ) +
           (d
-            ? `<div class="notice"><b>${escape(d.title)}</b><p>${escape(d.topic || "Без темы")} · ${escape(d.folder || "Без папки")} · ${escape(find(db.groups, String(d.group_id))?.name || "Все студенты")} · Попыток: ${d.max_attempts} · ${d.duration_minutes ? d.duration_minutes + " мин" : "Без таймера"} · ${d.due_at ? formatDate(d.due_at) : "Без срока"} · ${d.shuffle ? "Случайный порядок" : "По порядку"}</p>
-    ${d.questions.map((q) => `<p>${escape(q.prompt)}<br>${q.labels.map((l, i) => (i === q.correct ? "✓ " : "") + escape(l)).join(" · ")}</p>`).join("")}
+            ? `<div class="notice"><b>${escape(d.title)}</b><p>${escape(d.topic || "Без темы")} · ${escape(d.folder || "Без папки")} · ${escape(
+                db.groups
+                  .filter((g) => (d.groups || [d.group_id]).includes(+g.id))
+                  .map((g) => g.name)
+                  .join(", ") || "Все студенты",
+              )} · Попыток: ${d.max_attempts} · ${d.duration_minutes ? d.duration_minutes + " мин" : "Без таймера"} · ${d.due_at ? formatDate(d.due_at) : "Без срока"} · ${d.shuffle ? "Случайный порядок" : "По порядку"}</p>
+    ${d.questions.map((q) => `<p>${escape(q.prompt)}<br>${escape(storedSolution(q))}</p>`).join("")}
     <form method="post" data-command="version"><input type="hidden" name="test_id" value="${test.id}"><input type="hidden" name="version_id" value="${v.id}"><button>Восстановить в черновик</button></form></div>`
             : "")
         );

@@ -2,6 +2,8 @@ function renderTools(data, ui) {
   const { page, groups, all, bank, test, attempt, review } = data;
   const { escape } = ui;
   switch (page) {
+    case "knowledge":
+      return knowledgeMap(ui);
     case "settings":
       return `<section class="card fields"><h2>Оформление на этом устройстве</h2>
       <div class="settings-grid">
@@ -22,7 +24,7 @@ function renderTools(data, ui) {
       return `<form class="card fields" id="join-group" method="post">
         <h2>Вступить в группу</h2><label>Код от преподавателя<input name="code" value="${escape(params.get("code"))}" maxlength="20" placeholder="Например, 2B51C33AD0" required autocomplete="off"></label>
         <button>Вступить</button>
-        </form>${groups.map((g) => `<article class="card row" id="group-${g.id}"><h2>${escape(g.name)}</h2><span class="pill">Тестов: ${all.filter((t) => t.group_id === g.id).length}</span></article>`).join("")}`;
+        </form>${groups.map((g) => `<article class="card row" id="group-${g.id}"><h2>${escape(g.name)}</h2><span class="pill">Тестов: ${all.filter((t) => (g.id ? t.group_ids.includes(g.id) : !t.group_id)).length}</span></article>`).join("")}`;
     case "preview":
     case "practice": {
       const preview = page === "preview";
@@ -31,10 +33,12 @@ function renderTools(data, ui) {
         : "result&amp;attempt_id=" + attempt.id;
       const questions = preview
         ? test.questions
-        : review.filter((a) => !a.is_correct);
+        : review.filter(
+            (a) => !a.is_correct && Grading.kind(a.question) !== "essay",
+          );
       return `<div class="card"><div class="row"><h2>${escape(preview ? test.title : attempt.title)}</h2>
       <a href="?page=${back}">${preview ? "К редактору" : "К результату"}</a></div>
-      <p>Вопросов: ${questions.length}. Без таймера и записи оценки в ведомость.</p></div>
+      <p>Вопросов: ${preview ? Math.min(test.rules.sample || questions.length, questions.length) : questions.length}. Без таймера и записи оценки в ведомость.</p></div>
       <section id="training" aria-live="polite"></section>`;
     }
     case "calendar":
@@ -56,7 +60,7 @@ function questionBank(all, bank, test, { escape }) {
       ${name === "saved" ? `<button type="button" class="quiet-danger" data-task="delete_bank" data-id="${id}">Удалить</button>` : ""}</article>`;
   }
   const saved = bank.map((q) =>
-    item(q.id, "saved", q.prompt, "Сохранённые", q.labels[q.correct]),
+    item(q.id, "saved", q.prompt, "Сохранённые", storedSolution(q)),
   );
   const source = all.flatMap((t) =>
     t.questions.map((q) =>
@@ -65,7 +69,7 @@ function questionBank(all, bank, test, { escape }) {
         "questions",
         q.prompt,
         t.title,
-        q.options.find((o) => o.correct)?.label,
+        Grading.label(q, Grading.solution(q)) || "Ручная проверка",
       ),
     ),
   );
@@ -86,8 +90,12 @@ function groupAnalytics(all, groups, { escape, meter }) {
   const sets = [...groups, { id: null, name: "Без группы" }];
   const rows = sets
     .map((g) => {
-      const tests = all.filter((t) => t.published && t.group_id === g.id);
-      const results = tests.flatMap(attemptsFor);
+      const tests = all.filter(
+        (t) => t.published && (g.id ? t.group_ids.includes(g.id) : !t.group_id),
+      );
+      const results = tests
+        .flatMap(attemptsFor)
+        .filter((a) => !a.pending && (!g.id || g.members.includes(a.student)));
       const average = results.length
         ? Math.round(
             (results.reduce((sum, a) => sum + (100 * a.score) / a.total, 0) /
@@ -116,4 +124,22 @@ function groupAnalytics(all, groups, { escape, meter }) {
     )
     .join("")}
   </section>`;
+}
+function knowledgeMap({ escape }) {
+  const rows = db.knowledge;
+  if (!rows.length)
+    return emptyPanel(
+      "Карта появится после проверки теста и открытия разбора. Сначала завершите все попытки или дождитесь срока сдачи.",
+    );
+  return `<section class="card"><h2>Навыки по проверенным работам</h2><p>Доля набранных баллов по всем попыткам с открытым разбором. Сначала показаны темы с наименьшим результатом.</p></section>
+  <div class="skill-map">${rows
+    .map(
+      (
+        r,
+      ) => `<article class="card"><div class="row"><h3>${escape(r.skill)}</h3><b>${pretty(percent(r), "%")}</b></div>
+    <progress max="${r.total}" value="${r.score}" aria-label="${escape(r.skill)}"></progress>
+    <p>Баллы ${r.score} из ${r.total} · Заданий ${r.questions}</p>
+    ${r.retry ? `<a href="?page=result&amp;attempt_id=${r.retry}">Разобрать ошибки →</a>` : '<span class="pill success">Без ошибок</span>'}</article>`,
+    )
+    .join("")}</div>`;
 }

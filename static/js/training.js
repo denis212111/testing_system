@@ -1,53 +1,72 @@
-// Предпросмотр и повтор ошибок выполняются без создания попытки.
+// Предпросмотр и повтор ошибок не создают попыток.
 if (page === "preview" || page === "practice") {
   const { escape } = createComponents({});
   const panel = document.querySelector("#training");
-  const questions =
+  const source =
     page === "preview"
-      ? [...test.questions]
-      : workspace.review.filter((a) => !a.is_correct).map((a) => a.question);
-  if (test?.shuffle) {
-    for (let i = questions.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [questions[i], questions[j]] = [questions[j], questions[i]];
+      ? test.questions
+      : workspace.review
+          .filter((a) => !a.is_correct && Grading.kind(a.question) !== "essay")
+          .map((a) => a.question);
+  const rules = page === "preview" ? test.rules : {};
+  const length = Math.min(rules.sample || source.length, source.length);
+  let pool, score, total;
+  function reset() {
+    pool = [...source];
+    score = total = 0;
+    if (rules.sample || rules.adaptive || test?.shuffle) {
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
     }
+    show();
   }
-  let index = 0,
-    score = 0;
-  function showQuestion() {
-    if (index === questions.length) {
-      panel.innerHTML = `<article class="card"><h2>Верно: ${score} из ${questions.length}</h2>
-      <p>Оценка за упражнение: ${grade({ score, total: questions.length })}. Результат виден только здесь.</p>
+  function show(previous, success) {
+    const index = source.length - pool.length;
+    if (index === length) {
+      panel.innerHTML = `<article class="card"><h2>Автоматическая проверка</h2>
+      <p>${total ? `Баллы ${score} из ${total} · Оценка ${grade({ score, total, scale: rules.scale })}` : "Нет заданий с автоматической проверкой"}. Результат виден только здесь.</p>
       <button type="button">Повторить</button></article>`;
-      panel.querySelector("button").onclick = () => {
-        index = score = 0;
-        showQuestion();
-      };
+      panel.querySelector("button").onclick = reset;
       return;
     }
-    const q = questions[index];
-    panel.innerHTML = `<form data-local id="test-form">
-      <section class="card"><strong>Вопрос ${index + 1} из ${questions.length}</strong><progress class="practice-progress" value="${index}" max="${questions.length}"></progress></section>
-      <fieldset class="card"><legend>${escape(q.prompt)}</legend>
-      ${q.options.map((o) => `<label class="choice"><input required type="radio" name="choice" value="${escape(o.id)}"> ${escape(o.label)}</label>`).join("")}</fieldset>
-      <div role="status"></div><button>Ответить</button></form>`;
+    const q = rules.adaptive ? Grading.next(pool, previous, success) : pool[0];
+    pool.splice(pool.indexOf(q), 1);
+    panel.innerHTML = `<form data-local id="test-form"><section class="card">
+      <strong>Вопрос ${index + 1} из ${length} · Баллы ${Grading.points(q)}</strong>
+      <progress class="practice-progress" value="${index}" max="${length}"></progress>
+      <h2>${escape(q.prompt)}</h2>${attachments(q)}
+      <fieldset class="answer-area">${answerInputs(q)}</fieldset>
+      <div role="status"></div><button>Ответить</button></section></form>`;
+    typeset(panel);
     const form = panel.querySelector("form");
+    const result = form.querySelector("[role=status]");
+    let ok;
     form.onsubmit = (event) => {
       event.preventDefault();
-      if (form.querySelector("fieldset").disabled) {
-        index++;
-        showQuestion();
+      if (form.querySelector("fieldset").disabled) return show(q, ok);
+      const value = readResponse(form, q);
+      if (incomplete(q, value)) {
+        result.textContent = "Заполните ответ полностью.";
         return;
       }
-      const correct = q.options.find((o) => o.correct);
-      const success = form.elements.choice.value === correct.id;
-      if (success) score++;
+      ok = Grading.correct(q, value);
+      const manual = Grading.kind(q) === "essay";
+      if (!manual) total += Grading.points(q);
+      if (ok) score += Grading.points(q);
       form.querySelector("fieldset").disabled = true;
-      form.querySelector("[role=status]").innerHTML =
-        `<p class="notice">${success ? "Верно!" : "Правильный ответ — " + escape(correct.label)}</p>`;
+      result.textContent =
+        (manual
+          ? "Оценит преподаватель"
+          : ok
+            ? "Верно!"
+            : "Правильный ответ — " + Grading.label(q, Grading.solution(q))) +
+        " " +
+        (q.spec.explanation || "");
       form.querySelector("button").textContent =
-        index + 1 === questions.length ? "Итоги" : "Далее";
+        index + 1 === length ? "Итоги" : "Далее";
     };
   }
-  showQuestion();
+  reset();
 }

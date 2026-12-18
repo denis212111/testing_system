@@ -62,7 +62,7 @@ function renderTeacher(data, ui) {
             html += `<small class="test-table-topic">${escape(test.topic)}</small>`;
           }
           html += `
-                      <small class="test-table-topic">${escape(test.group_name || "Все студенты")} · Вопросов: ${test.question_count}${test.due_at ? " · До " + ui.local_date(test.due_at) : ""}</small>
+                      <small class="test-table-topic">${escape(test.group_name || "Все студенты")} · Вопросов: ${test.rules.sample || test.question_count}${test.rules.adaptive ? " · Адаптивный" : ""}${test.opens_at && Date.parse(test.opens_at) > Date.now() ? " · Откроется " + ui.local_date(test.opens_at) : ""}${test.due_at ? " · До " + ui.local_date(test.due_at) : ""}</small>
                     </th>
                     <td><div class="table-actions">`;
           if (published) {

@@ -38,7 +38,7 @@ async function saveDraft(sql, user, f) {
       f.payload.values.every(
         (v) => typeof v === "string" || typeof v === "boolean",
       ) &&
-      JSON.stringify(f.payload).length <= 10000,
+      JSON.stringify(f.payload).length <= 24000,
   );
   await sql(
     `INSERT INTO editor_drafts(teacher_id,slot,test_id,payload) VALUES($1,$2,$3,$4)

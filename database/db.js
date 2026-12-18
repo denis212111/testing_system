@@ -42,21 +42,23 @@ async function matches(password, stored) {
     candidate.length === expected.length && timingSafeEqual(candidate, expected)
   );
 }
-async function addQuestion(sql, test, prompt, labels, correct) {
+async function addQuestion(sql, test, prompt, labels, correct, spec = {}) {
   const [{ id }] = await sql(
-    "INSERT INTO questions(test_id,prompt) VALUES($1,$2) RETURNING id",
+    "INSERT INTO questions(test_id,prompt,spec) VALUES($1,$2,$3) RETURNING id",
     test,
     prompt,
+    spec,
   );
-  await options(sql, id, labels, correct);
+  await options(sql, id, labels, spec.keys || correct);
 }
 async function options(sql, id, labels, correct) {
-  for (const [i, label] of labels.entries())
-    await sql(
-      "INSERT INTO answer_options(question_id,label,correct) VALUES($1,$2,$3)",
-      id,
-      label,
-      i === correct,
-    );
+  await sql(
+    `INSERT INTO answer_options(question_id,label,correct)
+     SELECT $1,label,(pos-1)=ANY($3::int[]) FROM unnest($2::text[]) WITH ORDINALITY AS o(label,pos)
+     ORDER BY pos`,
+    id,
+    labels,
+    [correct].flat(),
+  );
 }
 module.exports = { pool, transaction, hash, matches, addQuestion, options };

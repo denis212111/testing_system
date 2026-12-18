@@ -10,11 +10,16 @@ async function notifications(sql, user) {
       : `
     SELECT kind||':'||t.id AS key,t.id::text test,t.title,t.due_at,NULL::text attempt,
       CASE WHEN kind='due' THEN t.due_at-interval '48 hours' ELSE t.published_at END moment,kind
-    FROM tests t CROSS JOIN (VALUES ('new'),('due')) e(kind)
+    FROM (SELECT t.id,t.title,t.published,t.archived,t.group_id,coalesce(e.until_at,t.due_at) due_at,t.published_at
+      FROM tests t LEFT JOIN extensions e ON e.test_id=t.id AND e.student_id=$1 WHERE t.published_at<=now() OR t.published_at IS NULL) t CROSS JOIN (VALUES ('new'),('due')) e(kind)
     WHERE published AND NOT archived AND (due_at IS NULL OR due_at>now())
-      AND (group_id IS NULL OR EXISTS (SELECT FROM group_students m WHERE m.group_id=t.group_id AND student_id=$1))
+      AND (group_id IS NULL OR EXISTS (SELECT FROM group_students m JOIN test_groups g USING(group_id) WHERE g.test_id=t.id AND m.student_id=$1))
       AND (kind='new' OR due_at<=now()+interval '48 hours')
       AND NOT EXISTS (SELECT FROM attempts a WHERE a.test_id=t.id AND a.student_id=$1)
+    UNION ALL SELECT 'graded:'||a.id, t.id::text,t.title,t.due_at,a.id::text,a.submitted_at,'graded'
+      FROM attempts a JOIN tests t ON t.id=a.test_id WHERE a.student_id=$1 AND NOT a.pending
+      AND EXISTS(SELECT FROM student_answers s JOIN questions q ON q.id=s.question_id
+        WHERE s.attempt_id=a.id AND q.spec->>'kind'='essay' AND s.response IS NOT NULL)
     UNION ALL SELECT 'feedback:'||a.id||':'||extract(epoch from a.feedback_at), t.id::text,t.title,t.due_at,a.id::text,a.feedback_at,'feedback'
       FROM attempts a JOIN tests t ON t.id=a.test_id WHERE a.student_id=$1 AND a.feedback<>''`;
   return sql(

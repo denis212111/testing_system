@@ -333,6 +333,9 @@ test("HTTP: PDF и QR доступны только владельцу, блок
   await teach("publish", { test_id });
   await teach("create", { name: "ИС-21" });
   const [group] = await sql("SELECT id FROM study_groups");
+  t.mock.method(pool, "query", async (q, args = []) => ({
+    rows: await sql(q, ...args),
+  }));
   // HTTP requests share the rollback-only fixture, each with a separate savepoint.
   const statements = {
     BEGIN: "SAVEPOINT request",
@@ -372,13 +375,27 @@ test("HTTP: PDF и QR доступны только владельцу, блок
       cookie: res.headers["set-cookie"]?.[0].split(";")[0],
     };
   }
+  const guest = await request("/");
+  assert.doesNotMatch(guest.body.toString(), /fflate.js|builder.js|test.js/);
+  assert.match(guest.body.toString(), /landing.js/);
   const qr = "/api/qr/" + group.id;
   const report = "/api/report/" + test_id;
   for (const name of ["student", "other", "teacher"]) {
     const auth = await request("/api/login", "", { username: name, password });
     assert.equal(auth.status, 200);
+    const home = await request("/", auth.cookie);
+    assert.equal(
+      home.body.toString().includes("fflate.js"),
+      name !== "student",
+    );
+    assert.equal(
+      home.body.toString().includes("/js/test.js"),
+      name === "student",
+    );
     const image = await request(qr, auth.cookie);
     const pdf = await request(report, auth.cookie);
+    const sheet = await request("/api/sheet/" + test_id, auth.cookie);
+    assert.equal(sheet.status, name === "teacher" ? 200 : 404);
     if (name === "teacher") {
       assert.equal(pdf.body.subarray(0, 5).toString(), "%PDF-");
       assert.equal(image.body.subarray(1, 4).toString(), "PNG");
@@ -393,4 +410,272 @@ test("HTTP: PDF и QR доступны только владельцу, блок
       assert.equal(pdf.status, 404);
     }
   }
+});
+
+test("Новые форматы, возврат, баллы, ручная проверка и карта знаний", async (t) => {
+  const { sql, student, teacher, other, teach, study, test_id } =
+    await fixture(t);
+  const rows = [
+    {
+      kind: "multi",
+      correct: ["0", "2"],
+      option: ["A", "B", "C", "D"],
+      explanation: "private",
+      points: 2,
+    },
+    { kind: "text", option: ["Синий цвет", "Голубой"] },
+    { kind: "match", option: ["1", "2"], pair: ["б", "а"] },
+    { kind: "order", option: ["В", "Б", "А"] },
+    { kind: "essay", points: 5 },
+  ];
+  for (const row of rows)
+    await teach("add", { test_id, prompt: row.kind, skill: "Навык", ...row });
+  await teach("settings", { test_id, scale: [40, 60, 80] });
+  await teach("publish", { test_id });
+  await study("start", { test_id });
+  const take = () =>
+    state(sql, student, { page: "take_test", test_id: String(test_id) });
+  const data = await take();
+  const [one, multi, text, match, order, essay] = data.tests[0].questions;
+  assert.equal(text.options.length, 0);
+  assert(!JSON.stringify(data).includes("private"));
+  assert.equal(multi.spec.keys, undefined);
+  assert.equal(match.spec.pairs, undefined);
+  assert.equal(order.options[0].id, undefined);
+  assert.equal(one.options[0].correct, undefined);
+  let revision = 0;
+  async function save(q, value, flag = false) {
+    const r = await study("save_progress", {
+      test_id,
+      question_id: q.id,
+      value,
+      flag,
+      revision,
+    });
+    revision = r.revision;
+  }
+  await save(essay, "Мой ответ", true);
+  assert.deepEqual(
+    await study("save_progress", {
+      test_id,
+      revision: 0,
+      question_id: essay.id,
+      value: "Мой ответ",
+      flag: true,
+    }),
+    { revision: 1 },
+  );
+  await assert.rejects(
+    study("save_progress", {
+      test_id,
+      revision: 0,
+      question_id: essay.id,
+      value: "Другая вкладка",
+      flag: true,
+    }),
+  );
+  await assert.rejects(study("submit", { test_id, revision: 0 }));
+  await assert.rejects(save(one, multi.options[0].id));
+  await assert.rejects(save(multi, [multi.options[0].id, multi.options[0].id]));
+  await assert.rejects(save(order, ["В", "Б", "Чужой"]));
+  await save(multi, [multi.options[2].id, multi.options[0].id]);
+  await save(one, one.options[0].id);
+  await save(one, null);
+  await save(text, "  сИний   цвет ");
+  await save(match, ["б", ""]);
+  await save(match, ["б", "а"]);
+  await save(order, ["В", "Б", "А"]);
+  const restored = (await take()).runs[0];
+  assert.deepEqual(restored.flags, [+essay.id]);
+  assert.deepEqual(restored.answers[order.id], ["В", "Б", "А"]);
+  const { attempt_id } = await study("submit", { test_id, revision });
+  await assert.rejects(study("submit", { test_id, revision }));
+  const result = async () =>
+    (
+      await state(sql, student, {
+        page: "result",
+        attempt_id: String(attempt_id),
+      })
+    ).runs[0];
+  assert.equal((await result()).pending, true);
+  const form = {
+    attempt_id,
+    question_id: essay.id,
+    awarded: "4",
+    note: "Хорошо",
+  };
+  await assert.rejects(teach("assess", form, other));
+  await assert.rejects(teach("assess", { ...form, awarded: "6" }));
+  await teach("assess", form);
+  const a = await result();
+  assert.equal(a.pending, false);
+  assert(
+    (await state(sql, student, {})).notifications.some(
+      (e) => e.kind === "graded",
+    ),
+  );
+  assert.equal(a.notes[essay.id], "Хорошо");
+  assert.deepEqual([a.score, a.total], [9, 11]);
+  assert.equal(require("../static/js/grading").mark(a), 5);
+  const map = (await state(sql, student, { page: "knowledge" })).knowledge;
+  assert.equal(map.find((r) => r.skill === "Навык").score, 9);
+  const dashboard = await state(sql, teacher, { page: "overview" });
+  assert.equal(dashboard.tests[0].questions.length, 0);
+  assert.deepEqual(dashboard.runs[0].answers, {});
+  assert.equal(
+    (await state(sql, teacher, { page: "results", test_id: String(test_id) }))
+      .runs[0].answers[essay.id],
+    "Мой ответ",
+  );
+});
+
+test("Адаптивная ветка, выборка и запрет досрочного разбора", async (t) => {
+  const { sql, student, teach, study, test_id, row } = await fixture(t);
+  for (const difficulty of [1, 3])
+    await teach("add", {
+      ...row,
+      test_id,
+      difficulty,
+      prompt: "Уровень " + difficulty,
+    });
+  await teach("settings", {
+    test_id,
+    adaptive: true,
+    sample: 2,
+    max_attempts: 2,
+  });
+  await teach("publish", { test_id });
+  for (const attempt_no of [1, 2]) {
+    const base = { test_id, attempt_no };
+    await study("start", base);
+    const take = async () =>
+      (
+        await state(sql, student, {
+          page: "take_test",
+          test_id: String(test_id),
+        })
+      ).tests[0];
+    const start = await take();
+    assert.equal(start.questions.length, 1);
+    assert.equal(start.question_count, 2);
+    const [q] = start.questions;
+    assert.equal(q.prompt, row.prompt);
+    await assert.rejects(study("submit", { ...base, revision: 0 }));
+    await assert.rejects(
+      study("answer", {
+        ...base,
+        question_id: q.id,
+        option_id: q.options[0].id,
+      }),
+    );
+    const first = {
+      ...base,
+      question_id: q.id,
+      value: q.options[attempt_no - 1].id,
+    };
+    const { question } = await study("advance", first);
+    await assert.rejects(study("advance", first));
+    assert.equal(question.prompt, attempt_no === 1 ? "Уровень 3" : "Уровень 1");
+    assert.equal(question.options[0].correct, undefined);
+    assert.equal((await take()).questions[0].id, question.id);
+    const { attempt_id } = await study("advance", {
+      ...base,
+      question_id: question.id,
+      value: question.options[0].id,
+    });
+    const result = await state(sql, student, {
+      page: "result",
+      attempt_id: String(attempt_id),
+    });
+    assert.equal(result.runs[0].total, 2);
+    assert.equal(result.runs[0].score, 3 - attempt_no);
+    assert.equal(result.tests[0].questions.length, attempt_no === 1 ? 0 : 2);
+    if (attempt_no === 1) {
+      assert.deepEqual(result.runs[0].awards, {});
+      assert.deepEqual(
+        (await state(sql, student, { page: "knowledge" })).knowledge,
+        [],
+      );
+    }
+  }
+});
+
+test("Отложенный доступ двум группам, индивидуальный срок, копия и версии", async (t) => {
+  const { sql, teacher, student, other, teach, study, read, test_id } =
+    await fixture(t);
+  for (const name of ["А", "Б"]) await teach("create", { name });
+  const groups = (await read(teacher)).groups;
+  await study("join", { code: groups[1].invite_code });
+  const group_ids = groups.map((g) => g.id);
+  const later = (n) => new Date(Date.now() + 3600000 * n).toISOString();
+  await assert.rejects(teach("settings", { test_id, scale: [50, 45, 95] }));
+  await teach("settings", {
+    test_id,
+    group_ids,
+    opens_at: later(1),
+    due_at: later(2),
+  });
+  await teach("add", { test_id, kind: "essay", prompt: "Почему?", points: 5 });
+  await teach("publish", { test_id });
+  assert.equal((await read()).tests.length, 0);
+  assert.deepEqual((await read()).notifications, []);
+  await assert.rejects(study("start", { test_id }));
+  await sql(
+    "UPDATE tests SET opens_at=now(),published_at=now(),due_at=now()-interval '1 minute'",
+  );
+  await assert.rejects(study("start", { test_id }));
+  const request = { test_id, member_id: student.id, until_at: later(4) };
+  await assert.rejects(teach("extend", request, other));
+  await teach("extend", request);
+  assert.equal((await read()).tests[0].overdue, false);
+  await study("start", { test_id });
+  const [{ id }] = await sql(
+    "SELECT id FROM test_versions WHERE action='publish'",
+  );
+  await teach("version", { test_id, version_id: id });
+  await teach("copy", { test_id });
+  for (const draft of (await read(teacher)).tests.slice(0, 2)) {
+    assert.equal(draft.questions[1].spec.points, 5);
+    assert.deepEqual(draft.group_ids.sort(), group_ids.sort());
+  }
+});
+
+test("Банк сохраняет несколько правильных ответов и формат задания", async (t) => {
+  const { teach, read, teacher, test_id, row } = await fixture(t);
+  const q = (await read(teacher)).tests[0].questions[0];
+  await teach("edit", {
+    test_id,
+    ...row,
+    question_id: q.id,
+    kind: "multi",
+    correct: ["0", "2"],
+  });
+  await teach("save_bank", { question_id: q.id });
+  const saved = (await read(teacher)).bank[0];
+  await teach("from_bank", { test_id, saved: [saved.id] });
+  const copy = (await read(teacher)).tests[0].questions[1];
+  assert.equal(copy.spec.kind, "multi");
+  assert.deepEqual(
+    copy.options.map((o) => o.correct),
+    [true, false, true],
+  );
+  await teach("settings", { test_id, sample: 5 });
+  await assert.rejects(teach("publish", { test_id }));
+});
+
+test("Фильтр ведомости учитывает участников каждой назначенной группы", async (t) => {
+  const { student, teacher, sql, study, teach, read, test_id } =
+    await fixture(t);
+  for (const name of ["1", "2"]) await teach("create", { name });
+  const groups = (await read(teacher)).groups;
+  await teach("members", { group_id: groups[1].id, student_id: [student.id] });
+  await teach("settings", { test_id, group_ids: groups.map((g) => g.id) });
+  await teach("publish", { test_id });
+  await study("start", { test_id });
+  await study("submit", { test_id, revision: 0 });
+  const report = (group) =>
+    state(sql, teacher, { page: "results", test_id: String(test_id), group });
+  assert.equal((await report(groups[0].id)).runs.length, 0);
+  assert.equal((await report(groups[1].id)).runs.length, 1);
+  assert.equal((await report()).runs.length, 1);
 });

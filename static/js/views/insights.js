@@ -21,6 +21,7 @@ const glyphs = {
 };
 function icon(key) {
   const alias = {
+    knowledge: "analytics",
     student: "teacher",
     join: "groups",
     admin: "overview",
@@ -166,9 +167,15 @@ function topicsPanel(tests, results, student) {
 function teacherOverview(data, ui) {
   const { all, groups, students } = data;
   const rows = db.runs
-    .filter((a) => a.submitted_at)
+    .filter((a) => a.submitted_at && !a.pending)
     .sort((a, b) => b.submitted_at.localeCompare(a.submitted_at));
-  const live = all.filter((t) => t.published && !t.archived && !t.closed);
+  const live = all.filter(
+    (t) =>
+      t.published &&
+      !t.archived &&
+      !t.closed &&
+      (!t.opens_at || Date.parse(t.opens_at) <= Date.now()),
+  );
   const deadlines = live
     .filter((t) => t.due_at)
     .sort((a, b) => a.due_at.localeCompare(b.due_at));
@@ -210,24 +217,33 @@ function teacherOverview(data, ui) {
   let required = 0,
     onTime = 0;
   const help = [];
+  const extensions = new Map(
+    db.extensions.map((e) => [e.test_id + "-" + e.student_id, e.until_at]),
+  );
+  const pending = db.runs.filter((a) => a.pending);
   for (const t of published) {
     if (t.archived) continue;
     const byStudent = new Map();
-    for (const a of rows)
-      if (a.test === t.id) {
-        if (!byStudent.has(a.student)) byStudent.set(a.student, []);
-        byStudent.get(a.student).push(a);
-      }
+    for (const a of attemptsFor(t)) {
+      if (!byStudent.has(a.student)) byStudent.set(a.student, []);
+      byStudent.get(a.student).push(a);
+    }
     const members = t.group_id
-      ? find(groups, t.group_id)?.members || []
+      ? new Set(
+          groups
+            .filter((g) => t.group_ids.includes(g.id))
+            .flatMap((g) => g.members),
+        )
       : students.map((s) => s.id);
     for (const id of members) {
       const attempts = byStudent.get(id) || [];
-      if (t.closed) {
+      const deadline = extensions.get(t.id + "-" + id) || t.due_at;
+      const overdue = deadline && Date.parse(deadline) <= Date.now();
+      if (overdue) {
         required++;
-        if (attempts.some((r) => r.submitted_at <= t.due_at)) onTime++;
+        if (attempts.some((r) => r.submitted_at <= deadline)) onTime++;
       }
-      if (attempts.length ? attempts.every((a) => grade(a) === 2) : t.closed)
+      if (attempts.length ? attempts.every((a) => grade(a) === 2) : overdue)
         help.push(
           entry(
             name(id),
@@ -271,6 +287,21 @@ function teacherOverview(data, ui) {
         "check",
       ],
     ]) +
+    (pending.length
+      ? panel(
+          "На проверке · " + pending.length,
+          pending
+            .map((a) =>
+              entry(
+                name(a.student),
+                a.title,
+                "Проверить →",
+                url_for("results", { test_id: a.test }) + "#attempt-" + a.id,
+              ),
+            )
+            .join(""),
+        )
+      : "") +
     `<div class="insight-grid">${trendPanel(rows)}
     ${panel(
       "Ближайшие сроки",
@@ -307,6 +338,7 @@ function teacherOverview(data, ui) {
   );
 }
 function studentProgress({ all, activity }) {
+  activity = activity.filter((a) => !a.pending);
   const today = all.filter(
     (t) =>
       t.due_at &&
@@ -337,7 +369,7 @@ function studentProgress({ all, activity }) {
           (b) =>
             a.test === b.test &&
             a.attempt_no > b.attempt_no &&
-            a.score > b.score,
+            rateOf(a) > rateOf(b),
         ),
       ),
     ],
@@ -357,7 +389,7 @@ function studentProgress({ all, activity }) {
         .join("") || "<p>На сегодня обязательных сдач не осталось.</p>",
       '<a href="?page=calendar">Все сроки</a>',
     ) +
-    `<div class="insight-grid">${trendPanel(activity, true)}${panel("Что повторить", review.map((a) => entry(find(db.tests, a.test)?.topic || a.title, a.title + " · " + pretty(rateOf(a), "%"), find(db.tests, a.test)?.reviewable ? "Тренировка" : "Результат", url_for(find(db.tests, a.test)?.reviewable ? "practice" : "result", { attempt_id: a.id }))).join("") || emptyPanel(activity.length ? "В последних сдачах нет ошибок." : "Рекомендации появятся после сдачи."))}</div>` +
+    `<div class="insight-grid">${trendPanel(activity, true)}${panel("Что повторить", review.map((a) => entry(find(db.tests, a.test)?.topic || a.title, a.title + " · " + pretty(rateOf(a), "%"), "Разбор", url_for("result", { attempt_id: a.id }))).join("") || emptyPanel(activity.length ? "В последних сдачах нет ошибок." : "Рекомендации появятся после сдачи."))}</div>` +
     topicsPanel(all, activity, true) +
     panel(
       "Достижения",

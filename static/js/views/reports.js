@@ -1,3 +1,26 @@
+function reviewForm(test, a, escape) {
+  const questions = test.questions.filter(
+    (q) => !a.question_order || a.question_order.includes(+q.id),
+  );
+  return `<details><summary>${a.pending ? "Проверить работу" : "Ответы и баллы"}</summary>
+    ${questions
+      .map((q) => {
+        const value = a.answers[q.id];
+        const manual = Grading.kind(q) === "essay" && value != null;
+        const points = Grading.points(q);
+        return `<form class="fields review-form" data-command="assess">
+        <input type="hidden" name="attempt_id" value="${a.id}">
+        <input type="hidden" name="question_id" value="${q.id}">
+        <strong>${escape(q.prompt)}</strong>${attachments(q)}
+        <p>${escape(Grading.label(q, value) || "Нет ответа")}</p>
+        ${manual ? `<label>Баллы из ${points}<input type="number" min="0" max="${points}" required name="awarded" value="${a.awards[q.id] ?? ""}"></label>` : `<small>Баллы ${a.awards[q.id] ?? (Grading.correct(q, value) ? points : 0)} из ${points}</small>`}
+        <label>Комментарий к ответу<textarea name="note" rows="2" maxlength="1000">${escape(a.notes[q.id])}</textarea></label>
+        <button>Сохранить проверку</button>
+      </form>`;
+      })
+      .join("")}</details>`;
+}
+
 function renderReports(data, ui) {
   const {
     page,
@@ -12,6 +35,9 @@ function renderReports(data, ui) {
     url_for,
   } = data;
   const { escape, local_date, meter } = ui;
+  const group = groups.find((g) => g.id === group_filter);
+  const pdf = (t) =>
+    "/api/report/" + t.id + (group ? "?group=" + group.id : "");
   let html = "";
   if (page == "reports") {
     html += `
@@ -76,7 +102,7 @@ function renderReports(data, ui) {
                 <td role="cell">
                   <div class="reports-actions">
                     <a class="button secondary" href="${escape(url_for("results", { test_id: test.id, group: group_filter || null }))}" aria-label="Открыть ведомость — ${escape(test.title)}">Открыть</a>
-                    <a class="button secondary" href="${escape(url_for("results", { test_id: test.id, format: "xlsx" }))}" aria-label="Скачать Excel — ${escape(test.title)}">Excel</a><a class="button secondary" href="/api/report/${test.id}">PDF</a>
+                    <a class="button secondary" href="${escape(url_for("results", { test_id: test.id, format: "xlsx" }))}" aria-label="Скачать Excel — ${escape(test.title)}">Excel</a><a class="button secondary" href="${pdf(test)}">PDF</a>
                   </div>
                 </td>
               </tr>`;
@@ -92,8 +118,8 @@ function renderReports(data, ui) {
   } else if (page == "results") {
     html += `
     <div class="row results-header">
-      <h2>Ведомость результатов</h2>
-      <div class="actions"><a class="button secondary" href="${escape(url_for("results", { test_id: test.id, format: "xlsx" }))}">Скачать Excel</a><a class="button" href="/api/report/${test.id}">Скачать PDF</a></div>
+      <div><h2>Ведомость результатов${group ? " · " + escape(group.name) : ""}</h2><small>${scaleText(test)} · На проверке ${attempts.filter((a) => a.pending).length}</small></div>
+      <div class="actions"><a class="button secondary" href="${escape(url_for("results", { test_id: test.id, format: "xlsx" }))}">Скачать Excel</a><a class="button" href="${pdf(test)}">Скачать PDF</a></div>
     </div>`;
     if (attempts.length) {
       html += `
@@ -104,11 +130,11 @@ function renderReports(data, ui) {
       for (const attempt of attempts) {
         html += `
             <tr id="attempt-${attempt.id}"><td>${escape(attempt.username)}
-            <details><summary>${attempt.feedback ? "Изменить отзыв" : "Комментарий"}</summary>
+            ${reviewForm(test, attempt, escape)}<details><summary>${attempt.feedback ? "Изменить отзыв" : "Комментарий"}</summary>
             <form class="fields feedback-form" method="post" data-command="feedback">
             <input type="hidden" name="attempt_id" value="${attempt.id}">
             <textarea name="feedback" aria-label="Комментарий студенту" maxlength="1000" rows="3">${escape(attempt.feedback)}</textarea><button>Сохранить</button>
-            </form></details></td><td>${attempt.attempt_no}</td><td>${escape(attempt.score)} из ${escape(attempt.total)}</td><td>${escape(percent(attempt).toLocaleString("ru"))}%</td><td>${grade(attempt)}</td><td>${local_date(attempt.submitted_at)}</td></tr>`;
+            </form></details></td><td>${attempt.attempt_no}</td><td>${escape(attempt.score)} из ${escape(attempt.total)}</td><td>${attempt.pending ? "—" : escape(percent(attempt).toLocaleString("ru")) + "%"}</td><td>${grade(attempt)}</td><td>${local_date(attempt.submitted_at)}</td></tr>`;
       }
       html += `</tbody>
         </table>
